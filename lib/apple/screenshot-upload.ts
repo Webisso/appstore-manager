@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import { appleFetch } from "./client";
-import { isIphoneScreenshotDisplayType } from "./screenshot-dimensions";
+import { isIpadScreenshotDisplayType, isIphoneScreenshotDisplayType } from "./screenshot-dimensions";
+import { resizeIpadScreenshot } from "@/lib/image/resize-ipad-screenshot";
 import { resizeIphoneScreenshot } from "@/lib/image/resize-iphone-screenshot";
 import type {
   AppScreenshotAttributes,
@@ -233,6 +234,10 @@ export async function uploadLocalizationScreenshot(
 
   if (isIphoneScreenshotDisplayType(payload.displayType)) {
     const resized = await resizeIphoneScreenshot(buffer);
+    buffer = Buffer.from(resized.imageBase64, "base64");
+    mimeType = resized.mimeType;
+  } else if (isIpadScreenshotDisplayType(payload.displayType)) {
+    const resized = await resizeIpadScreenshot(buffer);
     buffer = Buffer.from(resized.imageBase64, "base64");
     mimeType = resized.mimeType;
   }

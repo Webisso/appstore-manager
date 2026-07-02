@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { IconClock, IconSparkles } from "@tabler/icons-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { IconClock, IconLoader2, IconRefresh, IconSparkles } from "@tabler/icons-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
@@ -30,13 +30,15 @@ import {
   hasGeminiSettings,
 } from "@/lib/gemini/settings";
 import {
-  IPHONE_UPLOAD_DIMENSIONS_LABEL,
-  isIphoneScreenshotDisplayType,
+  getUploadDimensionsLabelForDeviceCategory,
+  getUploadDimensionsLabelForDisplayType,
 } from "@/lib/apple/screenshot-dimensions";
 import {
-  base64ToPreviewUrl,
-  resizeIphoneScreenshotFromApi,
-} from "@/lib/image/client";
+  finalizeGeneratedImage,
+  generateAndFinalizeScreenshot,
+  type GeneratedScreenshot,
+  type ScreenshotGenTask,
+} from "@/lib/screenshots/ai-generation";
 import {
   ScreenshotLightbox,
   type ScreenshotLightboxPreview,
@@ -45,27 +47,6 @@ import type {
   AppScreenshotSetDetail,
   ScreenshotDeviceCategory,
 } from "@/lib/apple/types";
-
-interface ScreenshotGenTask {
-  id: string;
-  displayType: string;
-  displayLabel: string;
-  index: number;
-  totalInSet: number;
-  sourceImageUrl: string;
-  sourceFileName?: string;
-  sourceWidth: number;
-  sourceHeight: number;
-}
-
-interface GeneratedScreenshot extends ScreenshotGenTask {
-  imageBase64?: string;
-  mimeType?: string;
-  previewUrl?: string;
-  outputWidth?: number;
-  outputHeight?: number;
-  error?: string;
-}
 
 interface CreateScreenshotsAiModalProps {
   open: boolean;
@@ -150,37 +131,6 @@ function previewThumbnailStyle(width?: number, height?: number) {
   return { height: "320px", width: "auto" as const };
 }
 
-async function finalizeGeneratedImage(
-  task: ScreenshotGenTask,
-  imageBase64: string,
-  mimeType: string
-): Promise<{
-  imageBase64: string;
-  mimeType: string;
-  previewUrl: string;
-  outputWidth: number;
-  outputHeight: number;
-}> {
-  if (isIphoneScreenshotDisplayType(task.displayType)) {
-    const resized = await resizeIphoneScreenshotFromApi({ imageBase64 });
-    return {
-      imageBase64: resized.imageBase64,
-      mimeType: resized.mimeType,
-      previewUrl: base64ToPreviewUrl(resized.imageBase64, resized.mimeType),
-      outputWidth: resized.width,
-      outputHeight: resized.height,
-    };
-  }
-
-  return {
-    imageBase64,
-    mimeType,
-    previewUrl: base64ToPreviewUrl(imageBase64, mimeType),
-    outputWidth: task.sourceWidth,
-    outputHeight: task.sourceHeight,
-  };
-}
-
 export function CreateScreenshotsAiModal({
   open,
   onOpenChange,
@@ -203,8 +153,15 @@ export function CreateScreenshotsAiModal({
   const [lightbox, setLightbox] = useState<ScreenshotLightboxPreview | null>(
     null
   );
+  const [regeneratingIds, setRegeneratingIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const generatedRef = useRef(generated);
+  generatedRef.current = generated;
 
   const deviceLabel = deviceTitle(deviceCategory);
+  const uploadDimensionsLabel =
+    getUploadDimensionsLabelForDeviceCategory(deviceCategory);
 
   const previewTasks = useMemo(
     () => buildTasks(sourceSets, deviceCategory),
@@ -251,14 +208,14 @@ export function CreateScreenshotsAiModal({
 
   useEffect(() => {
     return () => {
-      for (const item of generated) {
+      for (const item of generatedRef.current) {
         if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
       }
     };
-  }, [generated]);
+  }, []);
 
   function resetModal() {
-    for (const item of generated) {
+    for (const item of generatedRef.current) {
       if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
     }
     setPhase("confirm");
@@ -269,6 +226,7 @@ export function CreateScreenshotsAiModal({
     setBatchStartedAt(undefined);
     setBatchElapsedMs(undefined);
     setLightbox(null);
+    setRegeneratingIds(new Set());
   }
 
   function openGeneratedLightbox(item: GeneratedScreenshot) {
@@ -298,7 +256,12 @@ export function CreateScreenshotsAiModal({
       setLightbox(null);
       return;
     }
-    if (!next && (phase === "generating" || phase === "uploading")) return;
+    if (
+      !next &&
+      (phase === "generating" || phase === "uploading" || regeneratingIds.size > 0)
+    ) {
+      return;
+    }
     onOpenChange(next);
     if (!next) resetModal();
   }
@@ -404,14 +367,15 @@ export function CreateScreenshotsAiModal({
           customInstructions: customInstructions.trim() || undefined,
         });
 
-        if (isIphoneScreenshotDisplayType(task.displayType)) {
+        const resizeLabel = getUploadDimensionsLabelForDisplayType(task.displayType);
+        if (resizeLabel) {
           setItems((prev) =>
             prev.map((item) =>
               item.locale === task.id
                 ? {
                     ...item,
                     status: "correcting",
-                    detail: `Resizing to ${IPHONE_UPLOAD_DIMENSIONS_LABEL}`,
+                    detail: `Resizing to ${resizeLabel}`,
                   }
                 : item
             )
@@ -435,8 +399,8 @@ export function CreateScreenshotsAiModal({
         results.push(generatedItem);
 
         const elapsedMs = Date.now() - taskStartedAt;
-        const doneDetail = isIphoneScreenshotDisplayType(task.displayType)
-          ? `Ready at ${IPHONE_UPLOAD_DIMENSIONS_LABEL}`
+        const doneDetail = resizeLabel
+          ? `Ready at ${resizeLabel}`
           : "Generated successfully";
 
         setItems((prev) =>
@@ -497,6 +461,62 @@ export function CreateScreenshotsAiModal({
     setPhase("review");
   }
 
+  async function handleRegenerateSingle(taskId: string) {
+    if (!hasGeminiSettings()) {
+      toast.error("Configure Gemini API in Settings first.");
+      return;
+    }
+
+    const gemini = getGeminiSettings();
+    const apiKey = gemini?.apiKey;
+    const imageModel = gemini?.imageModel;
+    if (!apiKey || !imageModel) {
+      toast.error("Gemini API key and image model are required.");
+      return;
+    }
+
+    const item = generated.find((entry) => entry.id === taskId);
+    if (!item || item.previewUrl) return;
+
+    setRegeneratingIds((prev) => new Set(prev).add(taskId));
+
+    try {
+      const generatedItem = await generateAndFinalizeScreenshot(item, {
+        apiKey,
+        model: imageModel,
+        sourceLocale,
+        targetLocale,
+        customInstructions: customInstructions.trim() || undefined,
+      });
+
+      setGenerated((prev) =>
+        prev.map((existing) =>
+          existing.id === taskId ? generatedItem : existing
+        )
+      );
+
+      toast.success(
+        `${generatedItem.displayLabel} #${generatedItem.index + 1} regenerated.`
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Generation failed";
+
+      setGenerated((prev) =>
+        prev.map((existing) =>
+          existing.id === taskId ? { ...existing, error: message } : existing
+        )
+      );
+      toast.error(message);
+    } finally {
+      setRegeneratingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(taskId);
+        return next;
+      });
+    }
+  }
+
   async function handleUpload() {
     const credentials = getStoredCredentials();
     if (!credentials) {
@@ -516,9 +536,7 @@ export function CreateScreenshotsAiModal({
         label: "Prepare upload",
         status: "done",
         detail: `${toUpload.length} screenshot(s) in order${
-          deviceCategory === "iphone"
-            ? ` · ${IPHONE_UPLOAD_DIMENSIONS_LABEL}`
-            : ""
+          uploadDimensionsLabel ? ` · ${uploadDimensionsLabel}` : ""
         }`,
       },
       ...toUpload.map((item) => ({
@@ -574,9 +592,14 @@ export function CreateScreenshotsAiModal({
                   ...row,
                   status: "done",
                   elapsedMs,
-                  detail: isIphoneScreenshotDisplayType(item.displayType)
-                    ? `Uploaded at ${IPHONE_UPLOAD_DIMENSIONS_LABEL}`
-                    : "Uploaded to App Store Connect",
+                  detail: (() => {
+                    const label = getUploadDimensionsLabelForDisplayType(
+                      item.displayType
+                    );
+                    return label
+                      ? `Uploaded at ${label}`
+                      : "Uploaded to App Store Connect";
+                  })(),
                   previewUrl: item.previewUrl,
                   previewAlt: `${item.displayLabel} #${item.index + 1}`,
                   previewWidth: item.outputWidth,
@@ -628,7 +651,8 @@ export function CreateScreenshotsAiModal({
   const successfulCount = generated.filter((item) => item.previewUrl).length;
   const allGeneratedSuccessfully =
     generated.length > 0 && successfulCount === generated.length;
-  const isBusy = phase === "generating" || phase === "uploading";
+  const isRegenerating = regeneratingIds.size > 0;
+  const isBusy = phase === "generating" || phase === "uploading" || isRegenerating;
 
   return (
     <>
@@ -766,12 +790,12 @@ export function CreateScreenshotsAiModal({
             <div className="rounded-lg border border-border/60 bg-muted/10 px-3 py-2.5 text-sm text-muted-foreground">
               Review generated screenshots below. Order matches the source
               locale — screenshot #1 will upload as position #1.
-              {deviceCategory === "iphone" && (
+              {uploadDimensionsLabel && (
                 <>
                   {" "}
-                  iPhone screenshots are shown at{" "}
+                  {deviceLabel} screenshots are shown at{" "}
                   <strong className="text-foreground">
-                    {IPHONE_UPLOAD_DIMENSIONS_LABEL}
+                    {uploadDimensionsLabel}
                   </strong>{" "}
                   — click any image to zoom.
                 </>
@@ -781,9 +805,8 @@ export function CreateScreenshotsAiModal({
 
             {successfulCount < generated.length && (
               <p className="rounded-lg border border-orange-500/30 bg-orange-500/5 px-3 py-2 text-xs text-orange-700 dark:text-orange-300">
-                {generated.length - successfulCount} screenshot(s) failed. All
-                screenshots must generate successfully before uploading — order
-                is preserved by regenerating the full batch.
+                {generated.length - successfulCount} screenshot(s) failed. Use
+                Regenerate on each failed image — successful ones are kept.
               </p>
             )}
 
@@ -818,13 +841,28 @@ export function CreateScreenshotsAiModal({
                             />
                           </button>
                         ) : (
-                          <div className="flex h-64 w-40 flex-col items-center justify-center gap-1 px-2 text-center text-xs text-destructive">
-                            <span>Failed</span>
+                          <div className="flex h-64 w-40 flex-col items-center justify-center gap-2 px-2 text-center">
+                            <span className="text-xs text-destructive">Failed</span>
                             {item.error && (
-                              <span className="text-[10px] text-muted-foreground">
+                              <span className="line-clamp-3 text-[10px] text-muted-foreground">
                                 {item.error}
                               </span>
                             )}
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 gap-1 px-2 text-[10px]"
+                              disabled={regeneratingIds.has(item.id)}
+                              onClick={() => void handleRegenerateSingle(item.id)}
+                            >
+                              {regeneratingIds.has(item.id) ? (
+                                <IconLoader2 className="size-3 animate-spin" />
+                              ) : (
+                                <IconRefresh className="size-3" />
+                              )}
+                              Regenerate
+                            </Button>
                           </div>
                         )}
                         <p className="border-t border-border/60 px-2 py-1 text-center text-[10px] text-muted-foreground">
@@ -884,7 +922,7 @@ export function CreateScreenshotsAiModal({
               </Button>
               <Button
                 onClick={() => void handleUpload()}
-                disabled={!allGeneratedSuccessfully}
+                disabled={!allGeneratedSuccessfully || isRegenerating}
               >
                 Upload to App Store Connect
               </Button>

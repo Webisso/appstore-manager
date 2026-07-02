@@ -1,9 +1,11 @@
 import { generateScreenshotFromApi } from "@/lib/gemini/settings";
 import {
+  isIpadScreenshotDisplayType,
   isIphoneScreenshotDisplayType,
 } from "@/lib/apple/screenshot-dimensions";
 import {
   base64ToPreviewUrl,
+  resizeIpadScreenshotFromApi,
   resizeIphoneScreenshotFromApi,
 } from "@/lib/image/client";
 import type {
@@ -150,6 +152,17 @@ export async function finalizeGeneratedImage(
 }> {
   if (isIphoneScreenshotDisplayType(task.displayType)) {
     const resized = await resizeIphoneScreenshotFromApi({ imageBase64 });
+    return {
+      imageBase64: resized.imageBase64,
+      mimeType: resized.mimeType,
+      previewUrl: base64ToPreviewUrl(resized.imageBase64, resized.mimeType),
+      outputWidth: resized.width,
+      outputHeight: resized.height,
+    };
+  }
+
+  if (isIpadScreenshotDisplayType(task.displayType)) {
+    const resized = await resizeIpadScreenshotFromApi({ imageBase64 });
     return {
       imageBase64: resized.imageBase64,
       mimeType: resized.mimeType,

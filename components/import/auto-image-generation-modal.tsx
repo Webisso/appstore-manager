@@ -1,10 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   IconClock,
   IconDeviceIpad,
   IconDeviceMobile,
+  IconLoader2,
+  IconRefresh,
   IconSparkles,
 } from "@tabler/icons-react";
 import { toast } from "sonner";
@@ -36,7 +38,10 @@ import {
 } from "@/lib/credentials";
 import { getGeminiSettings, hasGeminiSettings } from "@/lib/gemini/settings";
 import { localeEquals } from "@/lib/localization-match";
-import { IPHONE_UPLOAD_DIMENSIONS_LABEL } from "@/lib/apple/screenshot-dimensions";
+import {
+  IPAD_UPLOAD_DIMENSIONS_LABEL,
+  IPHONE_UPLOAD_DIMENSIONS_LABEL,
+} from "@/lib/apple/screenshot-dimensions";
 import {
   buildBatchTaskId,
   buildTasks,
@@ -167,6 +172,11 @@ export function AutoImageGenerationModal({
   const [lightbox, setLightbox] = useState<ScreenshotLightboxPreview | null>(
     null
   );
+  const [regeneratingIds, setRegeneratingIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const generatedRef = useRef(generated);
+  generatedRef.current = generated;
 
   const sourceLocale = primaryLocale ?? localizations[0]?.locale ?? "";
   const sourceVersionLocalizationId = localizations.find(
@@ -258,11 +268,11 @@ export function AutoImageGenerationModal({
   ]);
 
   useEffect(() => {
-    return () => revokePreviewUrls(generated);
-  }, [generated]);
+    return () => revokePreviewUrls(generatedRef.current);
+  }, []);
 
   function resetModal() {
-    revokePreviewUrls(generated);
+    revokePreviewUrls(generatedRef.current);
     setPhase("confirm");
     setGenerateIphone(true);
     setGenerateIpad(false);
@@ -275,6 +285,7 @@ export function AutoImageGenerationModal({
     setBatchStartedAt(undefined);
     setBatchElapsedMs(undefined);
     setLightbox(null);
+    setRegeneratingIds(new Set());
   }
 
   function handleOpenChange(next: boolean) {
@@ -282,7 +293,12 @@ export function AutoImageGenerationModal({
       setLightbox(null);
       return;
     }
-    if (!next && (phase === "generating" || phase === "uploading")) return;
+    if (
+      !next &&
+      (phase === "generating" || phase === "uploading" || regeneratingIds.size > 0)
+    ) {
+      return;
+    }
     onOpenChange(next);
     if (!next) resetModal();
   }
@@ -533,6 +549,72 @@ export function AutoImageGenerationModal({
     setPhase("review");
   }
 
+  async function handleRegenerateSingle(batchTaskId: string) {
+    if (!hasGeminiSettings()) {
+      toast.error("Configure Gemini API in Settings first.");
+      return;
+    }
+
+    const gemini = getGeminiSettings();
+    const apiKey = gemini?.apiKey;
+    const imageModel = gemini?.imageModel;
+    if (!apiKey || !imageModel) {
+      toast.error("Gemini API key and image model are required.");
+      return;
+    }
+
+    const item = generated.find((entry) => entry.batchTaskId === batchTaskId);
+    if (!item || item.previewUrl) return;
+
+    setRegeneratingIds((prev) => new Set(prev).add(batchTaskId));
+
+    try {
+      const generatedItem = await generateAndFinalizeScreenshot(item, {
+        apiKey,
+        model: imageModel,
+        sourceLocale,
+        targetLocale: item.locale,
+        customInstructions: customInstructions.trim() || undefined,
+      });
+
+      const bulkItem: BulkGeneratedScreenshot = {
+        ...generatedItem,
+        locale: item.locale,
+        versionLocalizationId: item.versionLocalizationId,
+        deviceCategory: item.deviceCategory,
+        batchTaskId: item.batchTaskId,
+      };
+
+      setGenerated((prev) =>
+        prev.map((existing) =>
+          existing.batchTaskId === batchTaskId ? bulkItem : existing
+        )
+      );
+
+      toast.success(
+        `${item.locale} · ${item.displayLabel} #${item.index + 1} regenerated.`
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Generation failed";
+
+      setGenerated((prev) =>
+        prev.map((existing) =>
+          existing.batchTaskId === batchTaskId
+            ? { ...existing, error: message }
+            : existing
+        )
+      );
+      toast.error(message);
+    } finally {
+      setRegeneratingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(batchTaskId);
+        return next;
+      });
+    }
+  }
+
   async function handleUpload() {
     const credentials = getStoredCredentials();
     if (!credentials) {
@@ -655,7 +737,8 @@ export function AutoImageGenerationModal({
   const successfulCount = generated.filter((item) => item.previewUrl).length;
   const allGeneratedSuccessfully =
     generated.length > 0 && successfulCount === generated.length;
-  const isBusy = phase === "generating" || phase === "uploading";
+  const isRegenerating = regeneratingIds.size > 0;
+  const isBusy = phase === "generating" || phase === "uploading" || isRegenerating;
 
   return (
     <>
@@ -752,6 +835,11 @@ export function AutoImageGenerationModal({
                     iPhone uploads are resized to {IPHONE_UPLOAD_DIMENSIONS_LABEL}.
                   </p>
                 )}
+                {generateIpad && (
+                  <p className="text-[11px] text-muted-foreground">
+                    iPad uploads are resized to {IPAD_UPLOAD_DIMENSIONS_LABEL}.
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/10 px-3 py-2.5">
@@ -842,8 +930,8 @@ export function AutoImageGenerationModal({
 
               {successfulCount < generated.length && (
                 <p className="rounded-lg border border-orange-500/30 bg-orange-500/5 px-3 py-2 text-xs text-orange-700 dark:text-orange-300">
-                  {generated.length - successfulCount} screenshot(s) failed. All
-                  must succeed before uploading.
+                  {generated.length - successfulCount} screenshot(s) failed. Use
+                  Regenerate on each failed image — successful ones are kept.
                 </p>
               )}
 
@@ -890,8 +978,36 @@ export function AutoImageGenerationModal({
                                     />
                                   </button>
                                 ) : (
-                                  <div className="flex h-48 w-28 items-center justify-center px-2 text-center text-xs text-destructive">
-                                    Failed
+                                  <div className="flex h-48 w-32 flex-col items-center justify-center gap-2 px-2 text-center">
+                                    <span className="text-xs text-destructive">
+                                      Failed
+                                    </span>
+                                    {item.error && (
+                                      <span className="line-clamp-3 text-[10px] text-muted-foreground">
+                                        {item.error}
+                                      </span>
+                                    )}
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      className="h-7 gap-1 px-2 text-[10px]"
+                                      disabled={regeneratingIds.has(
+                                        item.batchTaskId
+                                      )}
+                                      onClick={() =>
+                                        void handleRegenerateSingle(
+                                          item.batchTaskId
+                                        )
+                                      }
+                                    >
+                                      {regeneratingIds.has(item.batchTaskId) ? (
+                                        <IconLoader2 className="size-3 animate-spin" />
+                                      ) : (
+                                        <IconRefresh className="size-3" />
+                                      )}
+                                      Regenerate
+                                    </Button>
                                   </div>
                                 )}
                                 <p className="border-t border-border/60 px-2 py-1 text-center text-[10px] text-muted-foreground">
@@ -954,7 +1070,7 @@ export function AutoImageGenerationModal({
                 </Button>
                 <Button
                   onClick={() => void handleUpload()}
-                  disabled={!allGeneratedSuccessfully}
+                  disabled={!allGeneratedSuccessfully || isRegenerating}
                 >
                   Upload to App Store Connect
                 </Button>
