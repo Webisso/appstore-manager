@@ -3,7 +3,7 @@
 [![Live Demo](https://img.shields.io/badge/demo-GitHub%20Pages-blue?logo=github)](https://webisso.github.io/appstore-manager/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-black?logo=next.js)](https://nextjs.org/)
-[![Node.js 20+](https://img.shields.io/badge/Node.js-20+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Node.js 24+](https://img.shields.io/badge/Node.js-24+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 
 > 🇬🇧 English · [Türkçe](README-tr.md)
 
@@ -109,7 +109,7 @@ Credentials are sent from the client to the server on each request, used for ext
 
 ## Requirements
 
-- **Node.js** 20+
+- **Node.js** 24+
 - **npm** (or a compatible package manager)
 - App Store Connect **API Key** (.p8 private key)
 - (Optional) [Google AI Studio](https://aistudio.google.com/) Gemini API key

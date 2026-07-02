@@ -3,7 +3,7 @@
 [![Canlı Demo](https://img.shields.io/badge/demo-GitHub%20Pages-blue?logo=github)](https://webisso.github.io/appstore-manager/)
 [![Lisans: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16-black?logo=next.js)](https://nextjs.org/)
-[![Node.js 20+](https://img.shields.io/badge/Node.js-20+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Node.js 24+](https://img.shields.io/badge/Node.js-24+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 
 > 🇹🇷 Türkçe · [English](README.md)
 
@@ -109,7 +109,7 @@ Kimlik bilgileri her istekte istemciden sunucuya iletilir, harici API çağrıs�
 
 ## Gereksinimler
 
-- **Node.js** 20+
+- **Node.js** 24+
 - **npm** (veya uyumlu paket yöneticisi)
 - App Store Connect **API Key** (.p8 private key)
 - (İsteğe bağlı) [Google AI Studio](https://aistudio.google.com/) Gemini API key
