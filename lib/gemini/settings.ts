@@ -1,4 +1,5 @@
 import type { GeminiSettings } from "./types";
+import { apiPath } from "@/lib/api-path";
 import { fetchWithTimeout } from "@/lib/async-timeout";
 import {
   TRANSLATE_API_TIMEOUT_MS,
@@ -34,7 +35,7 @@ export function hasGeminiSettings(): boolean {
 }
 
 export async function verifyGeminiApi(apiKey: string): Promise<{ verified: true }> {
-  const response = await fetch("/api/gemini/verify", {
+  const response = await fetch(apiPath("/api/gemini/verify"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ apiKey }),
@@ -51,7 +52,7 @@ export async function verifyGeminiApi(apiKey: string): Promise<{ verified: true 
 export async function fetchGeminiModels(
   apiKey: string
 ): Promise<import("./types").GeminiModelsResponse> {
-  const response = await fetch("/api/gemini/models", {
+  const response = await fetch(apiPath("/api/gemini/models"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ apiKey }),
@@ -97,7 +98,7 @@ export async function translateMetadataFromApi(
   payload: TranslateMetadataRequest
 ): Promise<TranslateMetadataResponse> {
   const response = await fetchWithTimeout(
-    "/api/gemini/translate-metadata",
+    apiPath("/api/gemini/translate-metadata"),
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -128,7 +129,7 @@ export async function correctMetadataLimitsFromApi(
   payload: CorrectMetadataLimitsRequest
 ): Promise<TranslateMetadataResponse> {
   const response = await fetchWithTimeout(
-    "/api/gemini/translate-metadata",
+    apiPath("/api/gemini/translate-metadata"),
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -170,7 +171,7 @@ export async function generateScreenshotFromApi(
 ): Promise<GenerateScreenshotResponse> {
   const { GENERATE_SCREENSHOT_API_TIMEOUT_MS } = await import("./timeouts");
   const response = await fetchWithTimeout(
-    "/api/gemini/generate-screenshot",
+    apiPath("/api/gemini/generate-screenshot"),
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },

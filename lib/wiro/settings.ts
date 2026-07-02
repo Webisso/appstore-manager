@@ -1,4 +1,5 @@
 import type { WiroSettings } from "./types";
+import { apiPath } from "@/lib/api-path";
 
 const STORAGE_KEY = "wiro_settings";
 
@@ -33,7 +34,7 @@ export async function verifyWiroApi(
   apiKey: string,
   apiSecret: string
 ): Promise<{ verified: true }> {
-  const response = await fetch("/api/wiro/verify", {
+  const response = await fetch(apiPath("/api/wiro/verify"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ apiKey, apiSecret }),
@@ -51,7 +52,7 @@ export async function fetchWiroModels(
   apiKey: string,
   apiSecret: string
 ): Promise<import("./types").WiroModelsResponse> {
-  const response = await fetch("/api/wiro/models", {
+  const response = await fetch(apiPath("/api/wiro/models"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ apiKey, apiSecret }),

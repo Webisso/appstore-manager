@@ -1,3 +1,4 @@
+import { apiPath } from "@/lib/api-path";
 import { fetchWithTimeout } from "@/lib/async-timeout";
 import type { ResizedScreenshot } from "@/lib/image/resize-iphone-screenshot";
 
@@ -7,7 +8,7 @@ export async function resizeIphoneScreenshotFromApi(payload: {
   imageBase64: string;
 }): Promise<ResizedScreenshot> {
   const response = await fetchWithTimeout(
-    "/api/image/resize-iphone-screenshot",
+    apiPath("/api/image/resize-iphone-screenshot"),
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -28,7 +29,7 @@ export async function resizeIpadScreenshotFromApi(payload: {
   imageBase64: string;
 }): Promise<ResizedScreenshot> {
   const response = await fetchWithTimeout(
-    "/api/image/resize-ipad-screenshot",
+    apiPath("/api/image/resize-ipad-screenshot"),
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
