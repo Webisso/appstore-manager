@@ -1,5 +1,10 @@
 # App Store Connect Manager
 
+[![Live Demo](https://img.shields.io/badge/demo-GitHub%20Pages-blue?logo=github)](https://webisso.github.io/appstore-manager/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-black?logo=next.js)](https://nextjs.org/)
+[![Node.js 20+](https://img.shields.io/badge/Node.js-20+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+
 > 🇬🇧 English · [Türkçe](README-tr.md)
 
 An internal Next.js tool for managing App Store Connect metadata in the browser, editing multi-locale localizations, and generating translations and screenshots with AI.
@@ -8,12 +13,34 @@ It combines the Apple App Store Connect API, Google Gemini, and Wiro AI in a sin
 
 ---
 
+## Live Demo
+
+**https://webisso.github.io/appstore-manager/**
+
+Every push to `main` triggers the [GitHub Actions workflow](.github/workflows/deploy-github-pages.yml) and publishes the app to GitHub Pages.
+
+### First-time setup (repository maintainers)
+
+1. Open **Settings → Pages** in the GitHub repository
+2. Under **Build and deployment**, set **Source** to **GitHub Actions**
+3. Push to `main` — the workflow builds and deploys automatically
+
+### Using the live site
+
+1. Open the [live demo](https://webisso.github.io/appstore-manager/)
+2. Configure your credentials under **Settings** (Apple, Gemini, Wiro)
+3. Browse apps at `/apps`, edit metadata, run bulk imports, and generate AI screenshots
+
+> **Note:** GitHub Pages serves static files only. Next.js API routes (`/api/*`) proxy App Store Connect, Gemini, and Wiro requests on the server. Those routes are **not available on the GitHub Pages deployment**. For full API functionality, use [local development](#local-development) or run a Node.js host with `npm run build && npm run start`.
+
+---
+
 ## Table of Contents
 
 - [Features](#features)
 - [Architecture](#architecture)
 - [Requirements](#requirements)
-- [Getting Started](#getting-started)
+- [Local development](#local-development)
 - [Configuration](#configuration)
   - [Apple App Store Connect](#apple-app-store-connect)
   - [Google Gemini](#google-gemini)
@@ -24,6 +51,7 @@ It combines the Apple App Store Connect API, Google Gemini, and Wiro AI in a sin
 - [AI Prompt Files](#ai-prompt-files)
 - [Development](#development)
 - [Security Notes](#security-notes)
+- [License](#license)
 
 ---
 
@@ -89,10 +117,12 @@ Credentials are sent from the client to the server on each request, used for ext
 
 ---
 
-## Getting Started
+## Local development
+
+For full App Store Connect and AI integration (API routes), run the app locally:
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/Webisso/appstore-manager.git
 cd appstore-manager
 npm install
 npm run dev
@@ -104,10 +134,21 @@ Open [http://localhost:3000](http://localhost:3000). On first visit, if Apple cr
 
 ```bash
 npm run build    # Production build
-npm run start    # Production server
+npm run start    # Production server (Node.js required for /api routes)
 npm run lint     # ESLint
 npm run test     # Vitest unit tests
 ```
+
+### GitHub Pages build (local preview)
+
+```bash
+mv app/api /tmp/app-api-backup
+GITHUB_PAGES=true npm run build
+mv /tmp/app-api-backup app/api
+npx serve out
+```
+
+The static export uses `basePath: /appstore-manager` to match the GitHub Pages URL.
 
 ---
 
@@ -253,6 +294,7 @@ appstore-manager/
 | Endpoint | Description |
 |----------|-------------|
 | `POST /api/image/resize-iphone-screenshot` | Resize iPhone screenshot |
+| `POST /api/image/resize-ipad-screenshot` | Resize iPad screenshot |
 
 ---
 
@@ -279,6 +321,7 @@ Changes take effect after a server restart or cache clear.
 - **Auth:** Apple JWT (`jose`)
 - **Image processing:** sharp
 - **Testing:** Vitest
+- **Hosting:** GitHub Pages (static UI) + Node.js for full API support
 
 ### Metadata character limits
 
@@ -303,8 +346,8 @@ whatsNew:   4000
 
 ## Security Notes
 
-- This tool is designed for **internal use**; credentials live in browser `localStorage`
-- Use HTTPS in production
+- Credentials live in browser `localStorage`; they are not stored on the server
+- Use HTTPS in production (GitHub Pages serves over HTTPS by default)
 - Never commit `.p8` private keys or API secrets to version control
 - On shared machines, use **Disconnect** to clear Apple credentials
 - Gemini and Wiro API keys pass through client → server → external API; they are not stored on the server
@@ -313,4 +356,4 @@ whatsNew:   4000
 
 ## License
 
-Private — internal use only.
+[MIT](LICENSE) © 2026 [Webisso](https://github.com/Webisso)

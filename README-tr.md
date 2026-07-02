@@ -1,10 +1,37 @@
 # App Store Connect Manager
 
+[![Canlı Demo](https://img.shields.io/badge/demo-GitHub%20Pages-blue?logo=github)](https://webisso.github.io/appstore-manager/)
+[![Lisans: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-black?logo=next.js)](https://nextjs.org/)
+[![Node.js 20+](https://img.shields.io/badge/Node.js-20+-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+
 > 🇹🇷 Türkçe · [English](README.md)
 
-App Store Connect metadata'sını tarayıcıdan yönetmek, çoklu dil lokalizasyonlarını düzenlemek ve AI ile çeviri / ekran görüntüsü üretmek için geliştirilmiş dahili bir Next.js aracı.
+App Store Connect metadata'sını tarayıcıdan yönetmek, çoklu dil lokalizasyonlarını düzenlemek ve AI ile çeviri / ekran görüntüsü üretmek için geliştirilmiş bir Next.js aracı.
 
 Apple App Store Connect API, Google Gemini ve Wiro AI entegrasyonlarını tek bir arayüzde birleştirir. Tüm kimlik bilgileri yalnızca tarayıcınızda (`localStorage`) saklanır; sunucuya kalıcı olarak yazılmaz.
+
+---
+
+## Canlı Demo
+
+**https://webisso.github.io/appstore-manager/**
+
+Her `main` branch push'unda [GitHub Actions workflow](.github/workflows/deploy-github-pages.yml) uygulamayı GitHub Pages'e otomatik yayınlar.
+
+### İlk kurulum (repo yöneticileri)
+
+1. GitHub reposunda **Settings → Pages** sayfasını açın
+2. **Build and deployment** altında **Source** olarak **GitHub Actions** seçin
+3. `main` branch'ine push yapın — workflow otomatik build ve deploy eder
+
+### Canlı siteyi kullanma
+
+1. [Canlı demo](https://webisso.github.io/appstore-manager/) linkini açın
+2. **Settings** altında Apple / Gemini / Wiro kimlik bilgilerinizi yapılandırın
+3. `/apps` üzerinden uygulamalarınızı inceleyin, metadata düzenleyin, toplu import ve AI ekran görüntüsü işlemlerini çalıştırın
+
+> **Not:** GitHub Pages yalnızca statik dosya sunar. Next.js API route'ları (`/api/*`) App Store Connect, Gemini ve Wiro isteklerini sunucu tarafında proxy'ler. Bu route'lar **GitHub Pages dağıtımında çalışmaz**. Tam API işlevselliği için [yerel geliştirme](#yerel-geliştirme) bölümüne bakın veya `npm run build && npm run start` ile Node.js sunucusu çalıştırın.
 
 ---
 
@@ -13,7 +40,7 @@ Apple App Store Connect API, Google Gemini ve Wiro AI entegrasyonlarını tek bi
 - [Özellikler](#özellikler)
 - [Mimari](#mimari)
 - [Gereksinimler](#gereksinimler)
-- [Kurulum](#kurulum)
+- [Yerel geliştirme](#yerel-geliştirme)
 - [Yapılandırma](#yapılandırma)
   - [Apple App Store Connect](#apple-app-store-connect)
   - [Google Gemini](#google-gemini)
@@ -24,6 +51,7 @@ Apple App Store Connect API, Google Gemini ve Wiro AI entegrasyonlarını tek bi
 - [AI prompt dosyaları](#ai-prompt-dosyaları)
 - [Geliştirme](#geliştirme)
 - [Güvenlik notları](#güvenlik-notları)
+- [Lisans](#lisans)
 
 ---
 
@@ -89,10 +117,12 @@ Kimlik bilgileri her istekte istemciden sunucuya iletilir, harici API çağrıs�
 
 ---
 
-## Kurulum
+## Yerel geliştirme
+
+Tam App Store Connect ve AI entegrasyonu (API route'ları) için uygulamayı yerelde çalıştırın:
 
 ```bash
-git clone <repo-url>
+git clone https://github.com/Webisso/appstore-manager.git
 cd appstore-manager
 npm install
 npm run dev
@@ -104,10 +134,21 @@ Uygulama [http://localhost:3000](http://localhost:3000) adresinde açılır. İl
 
 ```bash
 npm run build    # Production build
-npm run start    # Production sunucu
+npm run start    # Production sunucu (/api route'ları için Node.js gerekir)
 npm run lint     # ESLint
 npm run test     # Vitest (birim testleri)
 ```
+
+### GitHub Pages build (yerel önizleme)
+
+```bash
+mv app/api /tmp/app-api-backup
+GITHUB_PAGES=true npm run build
+mv /tmp/app-api-backup app/api
+npx serve out
+```
+
+Statik export, GitHub Pages URL'si ile uyumlu olması için `basePath: /appstore-manager` kullanır.
 
 ---
 
@@ -253,6 +294,7 @@ appstore-manager/
 | Endpoint | Açıklama |
 |----------|----------|
 | `POST /api/image/resize-iphone-screenshot` | iPhone ekran görüntüsü boyutlandırma |
+| `POST /api/image/resize-ipad-screenshot` | iPad ekran görüntüsü boyutlandırma |
 
 ---
 
@@ -279,6 +321,7 @@ Değişiklikler sunucu yeniden başlatıldığında veya cache temizlendiğinde 
 - **Auth:** Apple JWT (`jose`)
 - **Görsel işleme:** sharp
 - **Test:** Vitest
+- **Hosting:** GitHub Pages (statik arayüz) + Node.js (tam API desteği)
 
 ### Metadata karakter limitleri
 
@@ -303,8 +346,8 @@ whatsNew:   4000
 
 ## Güvenlik notları
 
-- Bu araç **dahili kullanım** için tasarlanmıştır; kimlik bilgileri tarayıcı `localStorage`'ında tutulur
-- Production ortamında HTTPS kullanın
+- Kimlik bilgileri tarayıcı `localStorage`'ında tutulur; sunucuda kalıcı depolanmaz
+- Production ortamında HTTPS kullanın (GitHub Pages varsayılan olarak HTTPS sunar)
 - `.p8` private key ve API secret'larını asla versiyon kontrolüne eklemeyin
 - Paylaşımlı bilgisayarlarda **Disconnect** ile Apple oturumunu kapatın
 - Gemini ve Wiro API anahtarları istemci → sunucu → harici API akışında geçici olarak kullanılır; sunucuda kalıcı depolanmaz
@@ -313,4 +356,4 @@ whatsNew:   4000
 
 ## Lisans
 
-Private — dahili kullanım.
+[MIT](LICENSE) © 2026 [Webisso](https://github.com/Webisso)
