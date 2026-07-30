@@ -1,4 +1,5 @@
 import type { AppleCredentials } from "@/lib/apple/types";
+import { apiPath } from "@/lib/api-path";
 import { fetchWithTimeout } from "@/lib/async-timeout";
 import { SAVE_LOCALIZATION_TIMEOUT_MS } from "@/lib/gemini/timeouts";
 
@@ -36,7 +37,7 @@ export async function apiPost<T>(
   timeoutMs = SAVE_LOCALIZATION_TIMEOUT_MS
 ): Promise<T> {
   const response = await fetchWithTimeout(
-    path,
+    apiPath(path),
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
