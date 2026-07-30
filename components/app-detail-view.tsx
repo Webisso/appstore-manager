@@ -6,6 +6,12 @@ import { IconArrowLeft, IconFileText, IconLink, IconPhoto, IconWorld } from "@ta
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import {
   Card,
   CardContent,
   CardDescription,
@@ -20,6 +26,7 @@ import { ImportToolbar } from "@/components/import/import-toolbar";
 import { PrivacyPolicyImportModal } from "@/components/import/privacy-policy-import-modal";
 import { AutoTranslateModal } from "@/components/import/auto-translate-modal";
 import { AutoImageGenerationModal } from "@/components/import/auto-image-generation-modal";
+import { NewVersionNotesModal } from "@/components/import/new-version-notes-modal";
 import { SyncUrlsModal } from "@/components/import/sync-urls-modal";
 import {
   Tabs,
@@ -141,6 +148,7 @@ export function AppDetailView({
   );
   const [privacyImportOpen, setPrivacyImportOpen] = useState(false);
   const [autoTranslateOpen, setAutoTranslateOpen] = useState(false);
+  const [newVersionNotesOpen, setNewVersionNotesOpen] = useState(false);
   const [autoImageGenerationOpen, setAutoImageGenerationOpen] = useState(false);
   const [syncUrlsOpen, setSyncUrlsOpen] = useState(false);
   const [localizationTab, setLocalizationTab] = useState<"text" | "screenshots">(
@@ -309,23 +317,32 @@ export function AppDetailView({
               {app.localizations.length}
             </Badge>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setSyncUrlsOpen(true)}
-              disabled={!app.primaryLocale}
-            >
-              <IconLink className="size-3.5" />
-              Apply URLs to All
-            </Button>
-            <ImportToolbar
-              onPrivacyPolicyImport={() => setPrivacyImportOpen(true)}
-              onAutoTranslate={() => setAutoTranslateOpen(true)}
-              onAutoImageGeneration={() => setAutoImageGenerationOpen(true)}
-            />
-          </div>
+          <TooltipProvider>
+            <div className="flex flex-wrap items-center gap-2">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    onClick={() => setSyncUrlsOpen(true)}
+                    disabled={!app.primaryLocale}
+                    aria-label="Apply URLs to All"
+                  >
+                    <IconLink className="size-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Apply URLs to All</TooltipContent>
+              </Tooltip>
+              <ImportToolbar
+                canEditWhatsNew={app.version?.canEditWhatsNew ?? false}
+                onPrivacyPolicyImport={() => setPrivacyImportOpen(true)}
+                onAutoTranslate={() => setAutoTranslateOpen(true)}
+                onNewVersionNotes={() => setNewVersionNotesOpen(true)}
+                onAutoImageGeneration={() => setAutoImageGenerationOpen(true)}
+              />
+            </div>
+          </TooltipProvider>
         </div>
 
         {app.localizations.length === 0 ? (
@@ -336,8 +353,8 @@ export function AppDetailView({
           </Card>
         ) : (
           <>
-            <div className="rounded-xl border border-border/60 bg-muted/20 p-3">
-              <div className="flex flex-wrap gap-2">
+            <div className="overflow-x-auto rounded-xl border border-border/60 bg-muted/20 p-3 [-ms-overflow-style:none] [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border/80">
+              <div className="grid w-max auto-cols-max grid-flow-col grid-rows-2 gap-2">
                 {app.localizations.map((loc) => (
                   <LocaleBadge
                     key={loc.locale}
@@ -382,7 +399,6 @@ export function AppDetailView({
                     key={`${activeLocalization.locale}-${activeLocalization.appInfoLocalizationId}-${activeLocalization.versionLocalizationId}`}
                     appId={appId}
                     versionId={app.version?.id}
-                    canEditWhatsNew={app.version?.canEditWhatsNew ?? false}
                     localization={activeLocalization}
                     onSaved={handleSaved}
                     onDirtyChange={handleDirtyChange}
@@ -428,6 +444,16 @@ export function AppDetailView({
         canEditWhatsNew={app.version?.canEditWhatsNew ?? false}
         localizations={app.localizations}
         onTranslated={handleBulkTranslated}
+      />
+
+      <NewVersionNotesModal
+        open={newVersionNotesOpen}
+        onOpenChange={setNewVersionNotesOpen}
+        appId={appId}
+        primaryLocale={app.primaryLocale}
+        versionId={app.version?.id}
+        localizations={app.localizations}
+        onSaved={handleBulkTranslated}
       />
 
       <AutoImageGenerationModal

@@ -122,6 +122,26 @@ export async function importVersionUrlsFromApi(
   });
 }
 
+export async function importWhatsNewFromApi(
+  credentials: AppleCredentials,
+  appId: string,
+  payload: {
+    versionLocalizationId?: string;
+    versionId?: string;
+    locale: string;
+    whatsNew: string;
+  }
+): Promise<{
+  locale: string;
+  whatsNew: string;
+  versionLocalizationId: string;
+}> {
+  return apiPost(`/api/apple/apps/${appId}/import/whats-new`, {
+    ...credentials,
+    ...payload,
+  });
+}
+
 export async function fetchLocalizationScreenshotsFromApi(
   credentials: AppleCredentials,
   appId: string,

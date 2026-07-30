@@ -131,6 +131,47 @@ export async function updateVersionUrlsOnly(
   });
 }
 
+export async function updateWhatsNewOnly(
+  credentials: AppleCredentials,
+  id: string,
+  whatsNew: string
+): Promise<void> {
+  await updateVersionLocalization(credentials, id, { whatsNew });
+}
+
+export async function saveWhatsNewOnly(
+  credentials: AppleCredentials,
+  payload: {
+    locale: string;
+    versionLocalizationId?: string;
+    versionId?: string;
+    whatsNew: string;
+  }
+): Promise<{ locale: string; versionLocalizationId: string; whatsNew: string }> {
+  const { locale, versionLocalizationId, versionId, whatsNew } = payload;
+
+  if (versionLocalizationId) {
+    await updateWhatsNewOnly(credentials, versionLocalizationId, whatsNew);
+    return { locale, versionLocalizationId, whatsNew };
+  }
+
+  if (versionId) {
+    const newVersionLocalizationId = await createVersionLocalization(
+      credentials,
+      versionId,
+      locale,
+      { whatsNew }
+    );
+    return {
+      locale,
+      versionLocalizationId: newVersionLocalizationId,
+      whatsNew,
+    };
+  }
+
+  throw new Error("Version localization ID or version ID is required.");
+}
+
 export async function saveLocalization(
   credentials: AppleCredentials,
   payload: LocalizationSavePayload,

@@ -31,7 +31,6 @@ export interface LocalizationFormValues {
   marketingUrl: string;
   description: string;
   keywords: string;
-  whatsNew: string;
 }
 
 function toFormValues(loc: LocalizationDetail): LocalizationFormValues {
@@ -43,7 +42,6 @@ function toFormValues(loc: LocalizationDetail): LocalizationFormValues {
     marketingUrl: loc.marketingUrl ?? "",
     description: (loc.description ?? "").replace(/\\n/g, "\n"),
     keywords: loc.keywords ?? "",
-    whatsNew: (loc.whatsNew ?? "").replace(/\\n/g, "\n"),
   };
 }
 
@@ -99,24 +97,14 @@ function EditableField({
 interface LocalizationEditorProps {
   appId: string;
   versionId?: string;
-  canEditWhatsNew?: boolean;
   localization: LocalizationDetail;
   onSaved: (updated: LocalizationDetail) => void;
   onDirtyChange?: (locale: string, dirty: boolean) => void;
 }
 
-function formForCompare(
-  values: LocalizationFormValues,
-  includeWhatsNew: boolean
-): LocalizationFormValues {
-  if (includeWhatsNew) return values;
-  return { ...values, whatsNew: "" };
-}
-
 export function LocalizationEditor({
   appId,
   versionId,
-  canEditWhatsNew = false,
   localization,
   onSaved,
   onDirtyChange,
@@ -130,10 +118,8 @@ export function LocalizationEditor({
   const [saving, setSaving] = useState(false);
 
   const isDirty = useMemo(
-    () =>
-      JSON.stringify(formForCompare(form, canEditWhatsNew)) !==
-      JSON.stringify(formForCompare(snapshot, canEditWhatsNew)),
-    [form, snapshot, canEditWhatsNew]
+    () => JSON.stringify(form) !== JSON.stringify(snapshot),
+    [form, snapshot]
   );
 
   useEffect(() => {
@@ -175,9 +161,7 @@ export function LocalizationEditor({
           keywords: form.keywords,
           supportUrl: form.supportUrl,
           marketingUrl: form.marketingUrl,
-          ...(canEditWhatsNew
-            ? { whatsNew: form.whatsNew, includeWhatsNew: true }
-            : { includeWhatsNew: false }),
+          includeWhatsNew: false,
         }
       );
 
@@ -273,22 +257,6 @@ export function LocalizationEditor({
           mono
           maxLength={100}
         />
-        {canEditWhatsNew ? (
-          <EditableField
-            label="What's New"
-            hint="Release notes for this version update."
-            value={form.whatsNew}
-            onChange={(v) => updateField("whatsNew", v)}
-            multiline
-            rows={6}
-            maxLength={4000}
-          />
-        ) : (
-          <p className="rounded-md border border-dashed border-border/70 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-            What&apos;s New is only available for app updates, not the initial
-            App Store release.
-          </p>
-        )}
       </CardContent>
 
       <CardFooter className="flex flex-col gap-2 border-t border-border/60 bg-muted/10 px-6 py-4 sm:flex-row sm:justify-end">
