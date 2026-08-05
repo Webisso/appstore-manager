@@ -1,4 +1,5 @@
 import { appleFetch } from "./client";
+import { isGameCenterEnabledForApp } from "./game-center";
 import type {
   AppAttributes,
   AppDetail,
@@ -379,9 +380,14 @@ export async function fetchApps(
     fetchAppIconUrl(credentials, app.id, app.bundleId)
   );
 
+  const gameCenterFlags = await mapWithConcurrency(summaries, 8, (app) =>
+    isGameCenterEnabledForApp(credentials, app.id).catch(() => false)
+  );
+
   return summaries.map((app, i) => ({
     ...app,
     iconUrl: iconUrls[i],
+    gameCenterEnabled: gameCenterFlags[i],
   }));
 }
 
@@ -612,12 +618,18 @@ export async function fetchAppDetail(
 
   const localizations = mergeLocalizations(appInfoLocs, versionLocs);
 
+  const gameCenterEnabled = await isGameCenterEnabledForApp(
+    credentials,
+    appId
+  ).catch(() => false);
+
   return {
     id: appData?.id ?? appId,
     name: appAttrs.name ?? "Untitled App",
     bundleId: appAttrs.bundleId ?? "—",
     primaryLocale: appAttrs.primaryLocale,
     sku: appAttrs.sku,
+    gameCenterEnabled,
     version: latestVersion
       ? {
           id: latestVersion.id,

@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
-import { IconArrowLeft, IconFileText, IconLink, IconPhoto, IconWorld } from "@tabler/icons-react";
+import { IconArrowLeft, IconDeviceGamepad2, IconFileText, IconLink, IconPhoto, IconWorld } from "@tabler/icons-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -28,6 +28,7 @@ import { AutoTranslateModal } from "@/components/import/auto-translate-modal";
 import { AutoImageGenerationModal } from "@/components/import/auto-image-generation-modal";
 import { NewVersionNotesModal } from "@/components/import/new-version-notes-modal";
 import { SyncUrlsModal } from "@/components/import/sync-urls-modal";
+import { GameCenterAchievementsModal } from "@/components/game-center/achievements-modal";
 import {
   Tabs,
   TabsContent,
@@ -151,6 +152,7 @@ export function AppDetailView({
   const [newVersionNotesOpen, setNewVersionNotesOpen] = useState(false);
   const [autoImageGenerationOpen, setAutoImageGenerationOpen] = useState(false);
   const [syncUrlsOpen, setSyncUrlsOpen] = useState(false);
+  const [gameCenterOpen, setGameCenterOpen] = useState(false);
   const [localizationTab, setLocalizationTab] = useState<"text" | "screenshots">(
     "text"
   );
@@ -305,7 +307,35 @@ export function AppDetailView({
             label="Latest Version"
             value={app.version?.versionString}
           />
+          <MetadataField
+            label="Game Center"
+            value={app.gameCenterEnabled ? "Enabled" : "Not configured"}
+          />
         </CardContent>
+      </Card>
+
+      <Card className="border-border/60 shadow-sm">
+        <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
+          <div>
+            <CardTitle className="flex items-center gap-2 text-base font-medium">
+              <IconDeviceGamepad2 className="size-4 text-violet-600 dark:text-violet-400" />
+              Game Center
+            </CardTitle>
+            <CardDescription>
+              View and import achievements from App Store Connect
+            </CardDescription>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="gap-2"
+            onClick={() => setGameCenterOpen(true)}
+          >
+            <IconDeviceGamepad2 className="size-4" />
+            Achievements
+          </Button>
+        </CardHeader>
       </Card>
 
       <div className="space-y-5">
@@ -471,6 +501,14 @@ export function AppDetailView({
         primaryLocale={app.primaryLocale}
         localizations={app.localizations}
         onSynced={handleUrlsSynced}
+      />
+
+      <GameCenterAchievementsModal
+        open={gameCenterOpen}
+        onOpenChange={setGameCenterOpen}
+        appId={appId}
+        appName={app.name}
+        gameCenterEnabled={app.gameCenterEnabled}
       />
     </div>
   );

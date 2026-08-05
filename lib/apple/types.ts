@@ -87,6 +87,8 @@ export interface AppSummary {
   bundleId: string;
   primaryLocale?: string;
   iconUrl?: string;
+  /** True when the app has a Game Center detail configured in App Store Connect. */
+  gameCenterEnabled?: boolean;
 }
 
 export interface AppDetail {
@@ -95,6 +97,7 @@ export interface AppDetail {
   bundleId: string;
   primaryLocale?: string;
   sku?: string;
+  gameCenterEnabled?: boolean;
   version?: {
     id: string;
     versionString: string;
@@ -103,6 +106,70 @@ export interface AppDetail {
     canEditWhatsNew?: boolean;
   };
   localizations: LocalizationDetail[];
+}
+
+export interface GameCenterDetailSummary {
+  id: string;
+  achievementEnabled?: boolean;
+  challengeEnabled?: boolean;
+  arcadeEnabled?: boolean;
+}
+
+export interface GameCenterAchievementLocalization {
+  id?: string;
+  locale: string;
+  name: string;
+  beforeEarnedDescription: string;
+  afterEarnedDescription: string;
+}
+
+export interface GameCenterAchievementSummary {
+  id: string;
+  referenceName: string;
+  vendorIdentifier: string;
+  points: number;
+  showBeforeEarned: boolean;
+  repeatable: boolean;
+  archived?: boolean;
+  localizations: GameCenterAchievementLocalization[];
+}
+
+export interface GameCenterAchievementsPayload {
+  gameCenterDetail: GameCenterDetailSummary | null;
+  achievements: GameCenterAchievementSummary[];
+}
+
+/** JSON import format for Game Center achievements. */
+export interface GameCenterAchievementImportFile {
+  version: 1;
+  achievements: GameCenterAchievementImportItem[];
+}
+
+export interface GameCenterAchievementImportItem {
+  referenceName: string;
+  vendorIdentifier: string;
+  points: number;
+  showBeforeEarned?: boolean;
+  repeatable?: boolean;
+  localizations: Array<{
+    locale: string;
+    name: string;
+    beforeEarnedDescription: string;
+    afterEarnedDescription: string;
+  }>;
+}
+
+export type GameCenterImportPreviewStatus = "create" | "skip";
+
+export interface GameCenterImportPreviewItem {
+  referenceName: string;
+  vendorIdentifier: string;
+  points: number;
+  showBeforeEarned: boolean;
+  repeatable: boolean;
+  localizations: GameCenterAchievementImportItem["localizations"];
+  status: GameCenterImportPreviewStatus;
+  reason?: string;
 }
 
 export interface LocalizationDetail {

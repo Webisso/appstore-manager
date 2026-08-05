@@ -174,3 +174,27 @@ export async function uploadScreenshotFromApi(
     SCREENSHOT_UPLOAD_TIMEOUT_MS
   );
 }
+
+export async function fetchGameCenterAchievementsFromApi(
+  credentials: AppleCredentials,
+  appId: string
+): Promise<import("@/lib/apple/types").GameCenterAchievementsPayload> {
+  return apiPost(`/api/apple/apps/${appId}/game-center/achievements`, {
+    ...credentials,
+    appId,
+  });
+}
+
+export async function importGameCenterAchievementsFromApi(
+  credentials: AppleCredentials,
+  appId: string,
+  importFile: import("@/lib/apple/types").GameCenterAchievementImportFile
+): Promise<{
+  results: import("@/lib/apple/game-center").ImportAchievementResult[];
+}> {
+  return apiPost(`/api/apple/apps/${appId}/game-center/import`, {
+    ...credentials,
+    appId,
+    importFile,
+  });
+}
