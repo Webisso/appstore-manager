@@ -3,13 +3,13 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Skeleton } from "@/components/ui/skeleton";
-import { hasCredentials } from "@/lib/credentials";
+import { hasAnyPlatformCredentials } from "@/lib/credentials";
 
 export default function HomePage() {
   const router = useRouter();
 
   useEffect(() => {
-    router.replace(hasCredentials() ? "/apps" : "/settings?tab=apple");
+    router.replace(hasAnyPlatformCredentials() ? "/apps" : "/settings?tab=apple");
   }, [router]);
 
   return (

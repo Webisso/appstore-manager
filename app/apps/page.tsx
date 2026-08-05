@@ -5,23 +5,33 @@ import { toast } from "sonner";
 import { AppHeader } from "@/components/app-header";
 import { AppsGrid, AppsGridSkeleton } from "@/components/apps-grid";
 import { CredentialsGate } from "@/components/credentials-gate";
-import {
-  fetchAppsFromApi,
-  getStoredCredentials,
-} from "@/lib/credentials";
-import type { AppSummary } from "@/lib/apple/types";
+import { fetchUnifiedAppsFromApi } from "@/lib/credentials";
+import type { UnifiedAppSummary } from "@/lib/apps/types";
 
 function AppsPageContent() {
-  const [apps, setApps] = useState<AppSummary[]>([]);
+  const [apps, setApps] = useState<UnifiedAppSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  function loadApps() {
+    setLoading(true);
+    setError(null);
+
+    return fetchUnifiedAppsFromApi()
+      .then((result) => setApps(result.apps))
+      .catch((err) => {
+        const message =
+          err instanceof Error ? err.message : "Failed to load apps.";
+        setError(message);
+        toast.error(message);
+      })
+      .finally(() => setLoading(false));
+  }
+
   useEffect(() => {
     let cancelled = false;
-    const credentials = getStoredCredentials();
-    if (!credentials) return;
 
-    fetchAppsFromApi(credentials)
+    fetchUnifiedAppsFromApi()
       .then((result) => {
         if (!cancelled) setApps(result.apps);
       })
@@ -48,7 +58,7 @@ function AppsPageContent() {
         <div className="mb-8">
           <h1 className="text-2xl font-medium tracking-tight">Apps</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Select an app to view its App Store metadata
+            Apps from App Store Connect and Google Play, merged by bundle ID
           </p>
         </div>
 
@@ -58,21 +68,7 @@ function AppsPageContent() {
           <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-6 text-center">
             <p className="text-sm text-destructive">{error}</p>
             <button
-              onClick={() => {
-                const credentials = getStoredCredentials();
-                if (!credentials) return;
-                setLoading(true);
-                setError(null);
-                fetchAppsFromApi(credentials)
-                  .then((result) => setApps(result.apps))
-                  .catch((err) => {
-                    const message =
-                      err instanceof Error ? err.message : "Failed to load apps.";
-                    setError(message);
-                    toast.error(message);
-                  })
-                  .finally(() => setLoading(false));
-              }}
+              onClick={() => void loadApps()}
               className="mt-3 text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
             >
               Try again

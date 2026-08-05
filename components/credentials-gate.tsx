@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { hasCredentials } from "@/lib/credentials";
+import { hasAnyPlatformCredentials } from "@/lib/credentials";
 import { Skeleton } from "@/components/ui/skeleton";
 
 interface CredentialsGateProps {
@@ -20,7 +20,7 @@ export function CredentialsGate({
   const [allowed, setAllowed] = useState<boolean | null>(null);
 
   useEffect(() => {
-    const exists = hasCredentials();
+    const exists = hasAnyPlatformCredentials();
 
     if (requireCredentials && !exists) {
       router.replace(redirectTo);

@@ -1,7 +1,9 @@
 import type { AppleCredentials } from "@/lib/apple/types";
+import type { GooglePlayCredentials } from "@/lib/google-play/types";
 import { apiPath } from "@/lib/api-path";
 import { fetchWithTimeout } from "@/lib/async-timeout";
 import { SAVE_LOCALIZATION_TIMEOUT_MS } from "@/lib/gemini/timeouts";
+import { getGooglePlaySettings } from "@/lib/google-play/settings";
 
 const STORAGE_KEY = "asc_credentials";
 
@@ -31,9 +33,33 @@ export function hasCredentials(): boolean {
   return getStoredCredentials() !== null;
 }
 
+export function hasAnyPlatformCredentials(): boolean {
+  return hasCredentials() || Boolean(getGooglePlaySettings()?.verified);
+}
+
+export function buildPlatformRequestBody(): Record<string, string> {
+  const body: Record<string, string> = {};
+  const apple = getStoredCredentials();
+  const play = getGooglePlaySettings();
+
+  if (apple) {
+    body.issuerId = apple.issuerId;
+    body.keyId = apple.keyId;
+    body.privateKey = apple.privateKey;
+    if (apple.label) body.label = apple.label;
+  }
+
+  if (play?.serviceAccountJson) {
+    body.serviceAccountJson = play.serviceAccountJson;
+    if (play.label) body.playLabel = play.label;
+  }
+
+  return body;
+}
+
 export async function apiPost<T>(
   path: string,
-  body: AppleCredentials | (AppleCredentials & Record<string, unknown>),
+  body: AppleCredentials | (AppleCredentials & Record<string, unknown>) | Record<string, unknown>,
   timeoutMs = SAVE_LOCALIZATION_TIMEOUT_MS
 ): Promise<T> {
   const response = await fetchWithTimeout(
@@ -65,6 +91,26 @@ export async function fetchAppsFromApi(
   credentials: AppleCredentials
 ): Promise<{ apps: import("@/lib/apple/types").AppSummary[] }> {
   return apiPost("/api/apple/apps", credentials);
+}
+
+export async function fetchUnifiedAppsFromApi(): Promise<{
+  apps: import("@/lib/apps/types").UnifiedAppSummary[];
+}> {
+  const body = buildPlatformRequestBody();
+  if (!body.issuerId && !body.serviceAccountJson) {
+    throw new Error("Connect Apple or Google Play in Settings first.");
+  }
+  return apiPost("/api/apps", body);
+}
+
+export async function lookupUnifiedAppFromApi(
+  bundleId: string
+): Promise<{ app: import("@/lib/apps/types").UnifiedAppLookup }> {
+  const body = buildPlatformRequestBody();
+  return apiPost(`/api/apps/${encodeURIComponent(bundleId)}`, {
+    ...body,
+    bundleId,
+  });
 }
 
 export async function fetchAppDetailFromApi(
@@ -197,4 +243,37 @@ export async function importGameCenterAchievementsFromApi(
     appId,
     importFile,
   });
+}
+
+function playRequestBody(
+  extra?: Record<string, unknown>
+): Record<string, unknown> {
+  const play = getGooglePlaySettings();
+  if (!play?.serviceAccountJson) {
+    throw new Error("Connect Google Play in Settings first.");
+  }
+  return {
+    serviceAccountJson: play.serviceAccountJson,
+    ...(play.label ? { label: play.label } : {}),
+    ...extra,
+  };
+}
+
+export async function fetchPlayStoreDetailFromApi(
+  packageName: string
+): Promise<{ detail: import("@/lib/google-play/types").PlayStoreDetail }> {
+  return apiPost(
+    `/api/google-play/apps/${encodeURIComponent(packageName)}/listings`,
+    playRequestBody({ packageName })
+  );
+}
+
+export async function savePlayStoreListingFromApi(
+  packageName: string,
+  listing: import("@/lib/google-play/types").PlayStoreListingSavePayload
+): Promise<{ listing: import("@/lib/google-play/types").PlayStoreListing }> {
+  return apiPost(
+    `/api/google-play/apps/${encodeURIComponent(packageName)}/listings/save`,
+    playRequestBody({ packageName, listing })
+  );
 }

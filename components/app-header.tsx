@@ -16,7 +16,7 @@ interface AppHeaderProps {
 }
 
 export function AppHeader({
-  title = "App Store Connect",
+  title = "App Store Manager",
   subtitle,
   showSettings = true,
 }: AppHeaderProps) {
