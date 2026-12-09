@@ -1,5 +1,7 @@
 import type { WiroSettings } from "./types";
 import { apiPath } from "@/lib/api-path";
+import { fetchWithTimeout } from "@/lib/async-timeout";
+import { WIRO_GENERATE_SCREENSHOT_API_TIMEOUT_MS } from "./timeouts";
 
 const STORAGE_KEY = "wiro_settings";
 
@@ -64,4 +66,41 @@ export async function fetchWiroModels(
   }
 
   return data as import("./types").WiroModelsResponse;
+}
+
+export interface GenerateWiroScreenshotRequest {
+  apiKey: string;
+  apiSecret?: string;
+  model: string;
+  sourceImageUrl: string;
+  sourceLocale: string;
+  targetLocale: string;
+  displayType: string;
+  displayLabel: string;
+  screenshotIndex: number;
+  totalInSet: number;
+  sourceWidth: number;
+  sourceHeight: number;
+  customInstructions?: string;
+}
+
+export async function generateWiroScreenshotFromApi(
+  payload: GenerateWiroScreenshotRequest
+): Promise<{ imageBase64: string; mimeType: string }> {
+  const response = await fetchWithTimeout(
+    apiPath("/api/wiro/generate-screenshot"),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+    WIRO_GENERATE_SCREENSHOT_API_TIMEOUT_MS
+  );
+
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(data.error ?? "Screenshot generation failed.");
+  }
+
+  return data as { imageBase64: string; mimeType: string };
 }

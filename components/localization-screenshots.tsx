@@ -22,6 +22,7 @@ import {
   fetchLocalizationScreenshotsFromApi,
   getStoredCredentials,
 } from "@/lib/credentials";
+import { AutoImageGenerationModal } from "@/components/import/auto-image-generation-modal";
 import { CreateScreenshotsAiModal } from "@/components/import/create-screenshots-ai-modal";
 import {
   ScreenshotLightbox,
@@ -186,6 +187,16 @@ export function LocalizationScreenshots({
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [aiDeviceCategory, setAiDeviceCategory] =
     useState<ScreenshotDeviceCategory>("iphone");
+  const [localeAiModalOpen, setLocaleAiModalOpen] = useState(false);
+
+  // Source + this locale only, so the batch modal generates just this language.
+  const localeAiTargets = useMemo(
+    () => [
+      { locale: primaryLocale ?? "", versionLocalizationId: sourceVersionLocalizationId },
+      { locale, versionLocalizationId },
+    ],
+    [primaryLocale, sourceVersionLocalizationId, locale, versionLocalizationId]
+  );
 
   const canCreateWithAi = Boolean(
     primaryLocale &&
@@ -274,20 +285,33 @@ export function LocalizationScreenshots({
           <IconPhoto className="size-4" />
           <span>{locale} screenshots</span>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => void loadScreenshots()}
-          disabled={loading}
-        >
-          {loading ? (
-            <IconLoader2 className="size-4 animate-spin" />
-          ) : (
-            <IconRefresh className="size-4" />
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void loadScreenshots()}
+            disabled={loading}
+          >
+            {loading ? (
+              <IconLoader2 className="size-4 animate-spin" />
+            ) : (
+              <IconRefresh className="size-4" />
+            )}
+            Refresh
+          </Button>
+          {canCreateWithAi && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setLocaleAiModalOpen(true)}
+            >
+              <IconSparkles className="size-4" />
+              AI Generate
+            </Button>
           )}
-          Refresh
-        </Button>
+        </div>
       </div>
 
       {loading && !data && (
@@ -355,6 +379,18 @@ export function LocalizationScreenshots({
           sourceLocale={primaryLocale}
           sourceVersionLocalizationId={sourceVersionLocalizationId}
           deviceCategory={aiDeviceCategory}
+          onUploaded={() => void loadScreenshots()}
+        />
+      )}
+
+      {canCreateWithAi && (
+        <AutoImageGenerationModal
+          open={localeAiModalOpen}
+          onOpenChange={setLocaleAiModalOpen}
+          appId={appId}
+          primaryLocale={primaryLocale}
+          localizations={localeAiTargets}
+          targetLocale={locale}
           onUploaded={() => void loadScreenshots()}
         />
       )}

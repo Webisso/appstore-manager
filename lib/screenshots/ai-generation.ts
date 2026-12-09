@@ -1,4 +1,7 @@
-import { generateScreenshotFromApi } from "@/lib/gemini/settings";
+import {
+  generateScreenshotWithProvider,
+  type ImageProviderConfig,
+} from "@/lib/screenshots/image-provider";
 import {
   isIpadScreenshotDisplayType,
   isIphoneScreenshotDisplayType,
@@ -182,8 +185,7 @@ export async function finalizeGeneratedImage(
 }
 
 export interface GenerateScreenshotOptions {
-  apiKey: string;
-  model: string;
+  provider: ImageProviderConfig;
   sourceLocale: string;
   targetLocale: string;
   customInstructions?: string;
@@ -193,9 +195,7 @@ export async function generateAndFinalizeScreenshot(
   task: ScreenshotGenTask,
   options: GenerateScreenshotOptions
 ): Promise<GeneratedScreenshot> {
-  const result = await generateScreenshotFromApi({
-    apiKey: options.apiKey,
-    model: options.model,
+  const result = await generateScreenshotWithProvider(options.provider, {
     sourceImageUrl: task.sourceImageUrl,
     sourceLocale: options.sourceLocale,
     targetLocale: options.targetLocale,

@@ -49,14 +49,20 @@ function buildAuthHeaders(credentials: WiroCredentials): Record<string, string> 
   return headers;
 }
 
-function parseWiroError(body: WiroToolListResponse | null, fallback: string): string {
-  if (body?.errors?.length) {
-    return body.errors.join(", ");
-  }
-  return fallback;
+type WiroErrorEntry = string | { code?: number | string; message?: string };
+
+function parseWiroError(
+  body: { errors?: WiroErrorEntry[] } | null,
+  fallback: string
+): string {
+  const messages = (body?.errors ?? [])
+    .map((entry) => (typeof entry === "string" ? entry : entry?.message))
+    .filter((message): message is string => Boolean(message));
+
+  return messages.length > 0 ? messages.join(", ") : fallback;
 }
 
-async function wiroPost<T>(
+export async function wiroPost<T>(
   credentials: WiroCredentials,
   endpoint: string,
   payload: Record<string, unknown>
@@ -70,7 +76,7 @@ async function wiroPost<T>(
 
   const body = (await response.json().catch(() => null)) as T & {
     result?: boolean;
-    errors?: string[];
+    errors?: WiroErrorEntry[];
   } | null;
 
   if (!response.ok || body?.result === false) {

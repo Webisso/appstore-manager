@@ -36,7 +36,10 @@ import {
   getStoredCredentials,
   uploadScreenshotFromApi,
 } from "@/lib/credentials";
-import { getGeminiSettings, hasGeminiSettings } from "@/lib/gemini/settings";
+import {
+  ImageProviderPicker,
+  useImageProvider,
+} from "@/components/import/image-provider-picker";
 import { localeEquals } from "@/lib/localization-match";
 import {
   IPAD_UPLOAD_DIMENSIONS_LABEL,
@@ -67,12 +70,17 @@ interface LocaleWorkPlan {
   categories: ScreenshotDeviceCategory[];
 }
 
+type LocaleTarget = Pick<LocalizationDetail, "locale" | "versionLocalizationId">;
+
 interface AutoImageGenerationModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   appId: string;
   primaryLocale?: string;
-  localizations: LocalizationDetail[];
+  localizations: LocaleTarget[];
+  /** When set, only this locale is generated instead of every target locale. */
+  targetLocale?: string;
+  onUploaded?: () => void;
 }
 
 type Phase = "confirm" | "generating" | "review" | "uploading" | "done";
@@ -80,13 +88,14 @@ type Phase = "confirm" | "generating" | "review" | "uploading" | "done";
 async function planLocaleWork(
   credentials: ReturnType<typeof getStoredCredentials>,
   appId: string,
-  localizations: LocalizationDetail[],
+  localizations: LocaleTarget[],
   sourceLocale: string,
   sourceSets: AppScreenshotSetDetail[],
   options: {
     generateIphone: boolean;
     generateIpad: boolean;
     scope: ScreenshotGenerationScope;
+    targetLocale?: string;
   }
 ): Promise<LocaleWorkPlan[]> {
   if (!credentials) return [];
@@ -104,7 +113,8 @@ async function planLocaleWork(
   const targets = localizations.filter(
     (loc) =>
       loc.versionLocalizationId &&
-      (!sourceLocale || !localeEquals(loc.locale, sourceLocale))
+      (!sourceLocale || !localeEquals(loc.locale, sourceLocale)) &&
+      (!options.targetLocale || localeEquals(loc.locale, options.targetLocale))
   );
 
   const work: LocaleWorkPlan[] = [];
@@ -155,11 +165,18 @@ export function AutoImageGenerationModal({
   appId,
   primaryLocale,
   localizations,
+  targetLocale,
+  onUploaded,
 }: AutoImageGenerationModalProps) {
+  // A single-locale run is an explicit request for that locale, so it is not
+  // skipped just because the locale already has screenshots.
+  const defaultScope: ScreenshotGenerationScope = targetLocale ? "all" : "missing";
+  const { options: providerOptions, provider, selectProvider } =
+    useImageProvider(open);
   const [phase, setPhase] = useState<Phase>("confirm");
   const [generateIphone, setGenerateIphone] = useState(true);
   const [generateIpad, setGenerateIpad] = useState(false);
-  const [scope, setScope] = useState<ScreenshotGenerationScope>("missing");
+  const [scope, setScope] = useState<ScreenshotGenerationScope>(defaultScope);
   const [customInstructions, setCustomInstructions] = useState("");
   const [sourceSets, setSourceSets] = useState<AppScreenshotSetDetail[]>([]);
   const [sourceLoading, setSourceLoading] = useState(false);
@@ -243,7 +260,7 @@ export function AutoImageGenerationModal({
       localizations,
       sourceLocale,
       sourceSets,
-      { generateIphone, generateIpad, scope }
+      { generateIphone, generateIpad, scope, targetLocale }
     )
       .then((plan) => {
         if (!cancelled) setWorkPlan(plan);
@@ -265,6 +282,7 @@ export function AutoImageGenerationModal({
     appId,
     localizations,
     sourceLocale,
+    targetLocale,
   ]);
 
   useEffect(() => {
@@ -276,7 +294,7 @@ export function AutoImageGenerationModal({
     setPhase("confirm");
     setGenerateIphone(true);
     setGenerateIpad(false);
-    setScope("missing");
+    setScope(defaultScope);
     setCustomInstructions("");
     setSourceSets([]);
     setWorkPlan([]);
@@ -326,16 +344,8 @@ export function AutoImageGenerationModal({
   }
 
   async function handleGenerate() {
-    if (!hasGeminiSettings()) {
-      toast.error("Configure Gemini API in Settings first.");
-      return;
-    }
-
-    const gemini = getGeminiSettings();
-    const apiKey = gemini?.apiKey;
-    const imageModel = gemini?.imageModel;
-    if (!apiKey || !imageModel) {
-      toast.error("Gemini API key and image model are required.");
+    if (!provider) {
+      toast.error("Configure Wiro AI or Gemini in Settings first.");
       return;
     }
 
@@ -375,7 +385,7 @@ export function AutoImageGenerationModal({
         localizations,
         sourceLocale,
         setsForBatch,
-        { generateIphone, generateIpad, scope }
+        { generateIphone, generateIpad, scope, targetLocale }
       );
       setWorkPlan(plan);
     } catch (error) {
@@ -457,7 +467,7 @@ export function AutoImageGenerationModal({
                 ...item,
                 status: "saving",
                 startedAt: taskStartedAt,
-                detail: `Generating with ${imageModel}`,
+                detail: `Generating with ${provider.label} · ${provider.model}`,
               }
             : item
         )
@@ -465,8 +475,7 @@ export function AutoImageGenerationModal({
 
       try {
         const generatedItem = await generateAndFinalizeScreenshot(task, {
-          apiKey,
-          model: imageModel,
+          provider,
           sourceLocale,
           targetLocale: locale,
           customInstructions: customInstructions.trim() || undefined,
@@ -550,16 +559,8 @@ export function AutoImageGenerationModal({
   }
 
   async function handleRegenerateSingle(batchTaskId: string) {
-    if (!hasGeminiSettings()) {
-      toast.error("Configure Gemini API in Settings first.");
-      return;
-    }
-
-    const gemini = getGeminiSettings();
-    const apiKey = gemini?.apiKey;
-    const imageModel = gemini?.imageModel;
-    if (!apiKey || !imageModel) {
-      toast.error("Gemini API key and image model are required.");
+    if (!provider) {
+      toast.error("Configure Wiro AI or Gemini in Settings first.");
       return;
     }
 
@@ -570,8 +571,7 @@ export function AutoImageGenerationModal({
 
     try {
       const generatedItem = await generateAndFinalizeScreenshot(item, {
-        apiKey,
-        model: imageModel,
+        provider,
         sourceLocale,
         targetLocale: item.locale,
         customInstructions: customInstructions.trim() || undefined,
@@ -722,6 +722,7 @@ export function AutoImageGenerationModal({
 
     setBatchElapsedMs(Date.now() - startedAt);
     setPhase("done");
+    if (successCount > 0) onUploaded?.();
 
     if (failCount === 0 && successCount > 0) {
       toast.success(`Uploaded ${successCount} screenshot(s) to App Store Connect.`);
@@ -760,11 +761,20 @@ export function AutoImageGenerationModal({
                   <IconSparkles className="size-4 text-muted-foreground" />
                 </div>
                 <div>
-                  <DialogTitle>Auto Image Generation</DialogTitle>
+                  <DialogTitle>
+                    {targetLocale
+                      ? `AI Screenshots · ${targetLocale}`
+                      : "Auto Image Generation"}
+                  </DialogTitle>
                   <DialogDescription>
                     Generate localized screenshots from{" "}
-                    <code className="font-mono text-xs">{sourceLocale}</code> for
-                    multiple locales using Gemini.
+                    <code className="font-mono text-xs">{sourceLocale}</code> for{" "}
+                    {targetLocale ? (
+                      <code className="font-mono text-xs">{targetLocale}</code>
+                    ) : (
+                      "multiple locales"
+                    )}{" "}
+                    using {provider?.label ?? "AI"}.
                   </DialogDescription>
                 </div>
               </div>
@@ -791,16 +801,24 @@ export function AutoImageGenerationModal({
                 <p className="font-medium">How it works</p>
                 <ol className="mt-2 list-decimal space-y-1 pl-4 text-muted-foreground">
                   <li>
-                    Screenshots are generated locale by locale, preserving order
-                    within each set.
+                    {targetLocale
+                      ? "Screenshots are generated one at a time, preserving order within each set."
+                      : "Screenshots are generated locale by locale, preserving order within each set."}
                   </li>
                   <li>You review all generated images before anything uploads.</li>
                   <li>
-                    On approval, each locale uploads to App Store Connect
-                    sequentially.
+                    {targetLocale
+                      ? "On approval, they upload to App Store Connect sequentially."
+                      : "On approval, each locale uploads to App Store Connect sequentially."}
                   </li>
                 </ol>
               </div>
+
+              <ImageProviderPicker
+                options={providerOptions}
+                provider={provider}
+                onSelect={selectProvider}
+              />
 
               <div className="space-y-3 rounded-lg border border-border/60 bg-muted/10 p-3">
                 <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -845,11 +863,14 @@ export function AutoImageGenerationModal({
               <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/10 px-3 py-2.5">
                 <div className="space-y-0.5">
                   <Label htmlFor="missing-only" className="text-sm font-medium">
-                    Only locales missing screenshots
+                    {targetLocale
+                      ? "Only device types missing screenshots"
+                      : "Only locales missing screenshots"}
                   </Label>
                   <p className="text-[11px] text-muted-foreground">
-                    When off, regenerates for all target locales regardless of
-                    existing screenshots.
+                    {targetLocale
+                      ? "When off, generates even if this locale already has screenshots. New uploads are added after the existing ones."
+                      : "When off, regenerates for all target locales regardless of existing screenshots."}
                   </p>
                 </div>
                 <Switch
@@ -868,15 +889,26 @@ export function AutoImageGenerationModal({
                   <p className="text-destructive">Primary locale not found.</p>
                 ) : workPlan.length === 0 ? (
                   <p className="text-muted-foreground">
-                    No locales match your current selection.
+                    {targetLocale
+                      ? "Nothing to generate for this locale with the current selection."
+                      : "No locales match your current selection."}
                   </p>
                 ) : (
                   <p className="text-muted-foreground">
                     Ready to generate{" "}
                     <strong className="text-foreground">{estimatedCount}</strong>{" "}
                     screenshot(s) for{" "}
-                    <strong className="text-foreground">{workPlan.length}</strong>{" "}
-                    locale(s).
+                    {targetLocale ? (
+                      <strong className="text-foreground">{targetLocale}</strong>
+                    ) : (
+                      <>
+                        <strong className="text-foreground">
+                          {workPlan.length}
+                        </strong>{" "}
+                        locale(s)
+                      </>
+                    )}
+                    .
                   </p>
                 )}
               </div>
@@ -1051,6 +1083,7 @@ export function AutoImageGenerationModal({
                 <Button
                   onClick={() => void handleGenerate()}
                   disabled={
+                    !provider ||
                     sourceLoading ||
                     planLoading ||
                     workPlan.length === 0 ||
@@ -1058,7 +1091,7 @@ export function AutoImageGenerationModal({
                   }
                 >
                   <IconSparkles className="size-4" />
-                  Generate All
+                  {targetLocale ? "Generate" : "Generate All"}
                 </Button>
               </>
             )}

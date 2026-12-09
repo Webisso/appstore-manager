@@ -25,10 +25,10 @@ import {
   uploadScreenshotFromApi,
 } from "@/lib/credentials";
 import {
-  generateScreenshotFromApi,
-  getGeminiSettings,
-  hasGeminiSettings,
-} from "@/lib/gemini/settings";
+  ImageProviderPicker,
+  useImageProvider,
+} from "@/components/import/image-provider-picker";
+import { generateScreenshotWithProvider } from "@/lib/screenshots/image-provider";
 import {
   getUploadDimensionsLabelForDeviceCategory,
   getUploadDimensionsLabelForDisplayType,
@@ -142,6 +142,8 @@ export function CreateScreenshotsAiModal({
   deviceCategory,
   onUploaded,
 }: CreateScreenshotsAiModalProps) {
+  const { options: providerOptions, provider, selectProvider } =
+    useImageProvider(open);
   const [phase, setPhase] = useState<Phase>("confirm");
   const [customInstructions, setCustomInstructions] = useState("");
   const [sourceSets, setSourceSets] = useState<AppScreenshotSetDetail[]>([]);
@@ -267,16 +269,8 @@ export function CreateScreenshotsAiModal({
   }
 
   async function handleGenerate() {
-    if (!hasGeminiSettings()) {
-      toast.error("Configure Gemini API in Settings first.");
-      return;
-    }
-
-    const gemini = getGeminiSettings();
-    const apiKey = gemini?.apiKey;
-    const imageModel = gemini?.imageModel;
-    if (!apiKey || !imageModel) {
-      toast.error("Gemini API key and image model are required.");
+    if (!provider) {
+      toast.error("Configure Wiro AI or Gemini in Settings first.");
       return;
     }
 
@@ -345,16 +339,14 @@ export function CreateScreenshotsAiModal({
                 ...item,
                 status: "saving",
                 startedAt: taskStartedAt,
-                detail: `Generating with ${imageModel}`,
+                detail: `Generating with ${provider.label} · ${provider.model}`,
               }
             : item
         )
       );
 
       try {
-        const result = await generateScreenshotFromApi({
-          apiKey,
-          model: imageModel,
+        const result = await generateScreenshotWithProvider(provider, {
           sourceImageUrl: task.sourceImageUrl,
           sourceLocale,
           targetLocale,
@@ -462,16 +454,8 @@ export function CreateScreenshotsAiModal({
   }
 
   async function handleRegenerateSingle(taskId: string) {
-    if (!hasGeminiSettings()) {
-      toast.error("Configure Gemini API in Settings first.");
-      return;
-    }
-
-    const gemini = getGeminiSettings();
-    const apiKey = gemini?.apiKey;
-    const imageModel = gemini?.imageModel;
-    if (!apiKey || !imageModel) {
-      toast.error("Gemini API key and image model are required.");
+    if (!provider) {
+      toast.error("Configure Wiro AI or Gemini in Settings first.");
       return;
     }
 
@@ -482,8 +466,7 @@ export function CreateScreenshotsAiModal({
 
     try {
       const generatedItem = await generateAndFinalizeScreenshot(item, {
-        apiKey,
-        model: imageModel,
+        provider,
         sourceLocale,
         targetLocale,
         customInstructions: customInstructions.trim() || undefined,
@@ -678,8 +661,8 @@ export function CreateScreenshotsAiModal({
                 <DialogDescription>
                   Localize {deviceLabel.toLowerCase()} screenshots from{" "}
                   <code className="font-mono text-xs">{sourceLocale}</code> to{" "}
-                  <code className="font-mono text-xs">{targetLocale}</code> using
-                  Gemini.
+                  <code className="font-mono text-xs">{targetLocale}</code> using{" "}
+                  {provider?.label ?? "AI"}.
                 </DialogDescription>
               </div>
             </div>
@@ -710,7 +693,7 @@ export function CreateScreenshotsAiModal({
                   {sourceLocale} in their original order.
                 </li>
                 <li>
-                  Each screenshot is sent to your Gemini image model one at a
+                  Each screenshot is sent to your selected image model one at a
                   time — position #1 stays #1.
                 </li>
                 <li>You review all generated images before anything is uploaded.</li>
@@ -720,6 +703,12 @@ export function CreateScreenshotsAiModal({
                 </li>
               </ol>
             </div>
+
+            <ImageProviderPicker
+              options={providerOptions}
+              provider={provider}
+              onSelect={selectProvider}
+            />
 
             <div className="rounded-lg border border-border/60 bg-muted/10 px-3 py-2.5 text-sm">
               {sourceLoading ? (
@@ -907,7 +896,7 @@ export function CreateScreenshotsAiModal({
               </Button>
               <Button
                 onClick={() => void handleGenerate()}
-                disabled={sourceLoading || previewTasks.length === 0}
+                disabled={!provider || sourceLoading || previewTasks.length === 0}
               >
                 <IconSparkles className="size-4" />
                 Generate Screenshots
