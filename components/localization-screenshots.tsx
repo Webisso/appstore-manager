@@ -300,17 +300,24 @@ export function LocalizationScreenshots({
             )}
             Refresh
           </Button>
-          {canCreateWithAi && (
+          <span
+            title={
+              canCreateWithAi
+                ? undefined
+                : `${locale} is the source language. Pick another language to generate its screenshots from this one.`
+            }
+          >
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={() => setLocaleAiModalOpen(true)}
+              disabled={!canCreateWithAi}
             >
               <IconSparkles className="size-4" />
               AI Generate
             </Button>
-          )}
+          </span>
         </div>
       </div>
 
