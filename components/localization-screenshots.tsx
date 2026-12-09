@@ -189,14 +189,21 @@ export function LocalizationScreenshots({
     useState<ScreenshotDeviceCategory>("iphone");
   const [localeAiModalOpen, setLocaleAiModalOpen] = useState(false);
 
-  // Source + this locale only, so the batch modal generates just this language.
-  const localeAiTargets = useMemo(
-    () => [
-      { locale: primaryLocale ?? "", versionLocalizationId: sourceVersionLocalizationId },
-      { locale, versionLocalizationId },
-    ],
-    [primaryLocale, sourceVersionLocalizationId, locale, versionLocalizationId]
+  // The source locale can run AI too: there it edits its own screenshots.
+  const canGenerateWithAi = Boolean(
+    primaryLocale && sourceVersionLocalizationId && versionLocalizationId
   );
+
+  // Source + this locale only, so the batch modal generates just this language.
+  const localeAiTargets = useMemo(() => {
+    const source = {
+      locale: primaryLocale ?? "",
+      versionLocalizationId: sourceVersionLocalizationId,
+    };
+    return locale === primaryLocale
+      ? [source]
+      : [source, { locale, versionLocalizationId }];
+  }, [primaryLocale, sourceVersionLocalizationId, locale, versionLocalizationId]);
 
   const canCreateWithAi = Boolean(
     primaryLocale &&
@@ -300,24 +307,17 @@ export function LocalizationScreenshots({
             )}
             Refresh
           </Button>
-          <span
-            title={
-              canCreateWithAi
-                ? undefined
-                : `${locale} is the source language. Pick another language to generate its screenshots from this one.`
-            }
-          >
+          {canGenerateWithAi && (
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={() => setLocaleAiModalOpen(true)}
-              disabled={!canCreateWithAi}
             >
               <IconSparkles className="size-4" />
               AI Generate
             </Button>
-          </span>
+          )}
         </div>
       </div>
 
@@ -390,7 +390,7 @@ export function LocalizationScreenshots({
         />
       )}
 
-      {canCreateWithAi && (
+      {canGenerateWithAi && (
         <AutoImageGenerationModal
           open={localeAiModalOpen}
           onOpenChange={setLocaleAiModalOpen}

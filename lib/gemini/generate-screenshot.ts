@@ -1,7 +1,6 @@
 import { fetchWithTimeout } from "@/lib/async-timeout";
 import {
-  buildScreenshotLocalizationPrompt,
-  loadScreenshotLocalizationPrompt,
+  resolveScreenshotPrompt,
   type ScreenshotPromptInput,
 } from "./screenshot-prompts";
 import { GEMINI_IMAGE_REQUEST_TIMEOUT_MS } from "./timeouts";
@@ -79,12 +78,10 @@ export async function generateLocalizedScreenshot(
     );
   }
 
-  const [template, sourceImage] = await Promise.all([
-    loadScreenshotLocalizationPrompt(),
+  const [prompt, sourceImage] = await Promise.all([
+    resolveScreenshotPrompt(input),
     fetchSourceImage(input.sourceImageUrl),
   ]);
-
-  const prompt = buildScreenshotLocalizationPrompt(template, input);
 
   const url = new URL(
     `${GEMINI_API_BASE}/models/${encodeURIComponent(input.model)}:generateContent`

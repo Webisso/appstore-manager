@@ -22,6 +22,7 @@ interface RequestBody {
   action?: "translate" | "correct";
   translation?: MetadataTranslationResult;
   overLimitFields?: MetadataTranslatableField[];
+  promptTemplate?: string;
 }
 
 export async function POST(request: Request) {
@@ -49,6 +50,7 @@ export async function POST(request: Request) {
         targetLocale: body.targetLocale,
         translation: body.translation,
         overLimitFields: body.overLimitFields,
+        promptTemplate: body.promptTemplate,
         includeWhatsNew: body.includeWhatsNew ?? false,
         translationBase: body.translationBase ?? {
           name: body.translation.name,
@@ -92,6 +94,7 @@ export async function POST(request: Request) {
       includeWhatsNew: body.includeWhatsNew ?? false,
       fieldsToTranslate: body.fieldsToTranslate,
       translationBase: body.translationBase,
+      promptTemplate: body.promptTemplate,
     });
 
     return NextResponse.json({

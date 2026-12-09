@@ -1,7 +1,6 @@
 import { fetchWithTimeout } from "@/lib/async-timeout";
 import {
-  buildScreenshotLocalizationPrompt,
-  loadScreenshotLocalizationPrompt,
+  resolveScreenshotPrompt,
   type ScreenshotPromptInput,
 } from "@/lib/gemini/screenshot-prompts";
 import { wiroPost, type WiroCredentials } from "./client";
@@ -141,13 +140,13 @@ export async function generateWiroLocalizedScreenshot(
 ): Promise<GeneratedWiroScreenshotResult> {
   const { owner, project } = splitModelSlug(input.model);
 
-  const [template, parameters] = await Promise.all([
-    loadScreenshotLocalizationPrompt(),
+  const [prompt, parameters] = await Promise.all([
+    resolveScreenshotPrompt(input),
     loadModelParameters(input.credentials, owner, project),
   ]);
 
   const payload = buildWiroRunPayload(parameters, {
-    prompt: buildScreenshotLocalizationPrompt(template, input),
+    prompt,
     imageUrl: input.sourceImageUrl,
     sourceWidth: input.sourceWidth,
     sourceHeight: input.sourceHeight,

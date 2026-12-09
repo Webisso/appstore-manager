@@ -2,16 +2,18 @@ import { readFile } from "fs/promises";
 import path from "path";
 import { getLocalePromptLabel } from "@/lib/locale-display";
 
-let cachedPrompt: string | null = null;
+const cachedPrompts = new Map<string, string>();
 
-export async function loadScreenshotLocalizationPrompt(): Promise<string> {
-  if (!cachedPrompt) {
-    cachedPrompt = await readFile(
-      path.join(process.cwd(), "public/prompts/screenshot-localization.txt"),
+async function loadPromptFile(fileName: string): Promise<string> {
+  let prompt = cachedPrompts.get(fileName);
+  if (prompt === undefined) {
+    prompt = await readFile(
+      path.join(process.cwd(), "public/prompts", fileName),
       "utf-8"
     );
+    cachedPrompts.set(fileName, prompt);
   }
-  return cachedPrompt;
+  return prompt;
 }
 
 export interface ScreenshotPromptInput {
@@ -24,6 +26,26 @@ export interface ScreenshotPromptInput {
   sourceWidth: number;
   sourceHeight: number;
   customInstructions?: string;
+  /** User-edited prompt from Settings; the bundled default is used when empty. */
+  promptTemplate?: string;
+}
+
+/**
+ * Builds the final prompt for one screenshot. A run whose target locale is its
+ * own source edits the image instead of localizing it, so it gets the edit prompt.
+ */
+export async function resolveScreenshotPrompt(
+  input: ScreenshotPromptInput
+): Promise<string> {
+  const isEdit =
+    input.sourceLocale.toLowerCase() === input.targetLocale.toLowerCase();
+  const template =
+    input.promptTemplate?.trim() ||
+    (await loadPromptFile(
+      isEdit ? "screenshot-edit.txt" : "screenshot-localization.txt"
+    ));
+
+  return buildScreenshotLocalizationPrompt(template, input);
 }
 
 export function buildScreenshotLocalizationPrompt(

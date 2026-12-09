@@ -82,6 +82,7 @@ export interface GenerateWiroScreenshotRequest {
   sourceWidth: number;
   sourceHeight: number;
   customInstructions?: string;
+  promptTemplate?: string;
 }
 
 export async function generateWiroScreenshotFromApi(

@@ -32,6 +32,7 @@ import {
   type ScreenshotLightboxPreview,
 } from "@/components/screenshot-lightbox";
 import {
+  deleteScreenshotsFromApi,
   fetchLocalizationScreenshotsFromApi,
   getStoredCredentials,
   uploadScreenshotFromApi,
@@ -113,8 +114,9 @@ async function planLocaleWork(
   const targets = localizations.filter(
     (loc) =>
       loc.versionLocalizationId &&
-      (!sourceLocale || !localeEquals(loc.locale, sourceLocale)) &&
-      (!options.targetLocale || localeEquals(loc.locale, options.targetLocale))
+      (options.targetLocale
+        ? localeEquals(loc.locale, options.targetLocale)
+        : !sourceLocale || !localeEquals(loc.locale, sourceLocale))
   );
 
   const work: LocaleWorkPlan[] = [];
@@ -168,6 +170,12 @@ export function AutoImageGenerationModal({
   targetLocale,
   onUploaded,
 }: AutoImageGenerationModalProps) {
+  const sourceLocale = primaryLocale ?? localizations[0]?.locale ?? "";
+  // Running on the source locale itself edits its screenshots in place
+  // (e.g. a seasonal theme) instead of localizing them.
+  const isEditMode = Boolean(
+    targetLocale && sourceLocale && localeEquals(targetLocale, sourceLocale)
+  );
   // A single-locale run is an explicit request for that locale, so it is not
   // skipped just because the locale already has screenshots.
   const defaultScope: ScreenshotGenerationScope = targetLocale ? "all" : "missing";
@@ -178,6 +186,7 @@ export function AutoImageGenerationModal({
   const [generateIpad, setGenerateIpad] = useState(false);
   const [scope, setScope] = useState<ScreenshotGenerationScope>(defaultScope);
   const [customInstructions, setCustomInstructions] = useState("");
+  const [replaceExisting, setReplaceExisting] = useState(isEditMode);
   const [sourceSets, setSourceSets] = useState<AppScreenshotSetDetail[]>([]);
   const [sourceLoading, setSourceLoading] = useState(false);
   const [workPlan, setWorkPlan] = useState<LocaleWorkPlan[]>([]);
@@ -195,7 +204,6 @@ export function AutoImageGenerationModal({
   const generatedRef = useRef(generated);
   generatedRef.current = generated;
 
-  const sourceLocale = primaryLocale ?? localizations[0]?.locale ?? "";
   const sourceVersionLocalizationId = localizations.find(
     (loc) => sourceLocale && localeEquals(loc.locale, sourceLocale)
   )?.versionLocalizationId;
@@ -296,6 +304,7 @@ export function AutoImageGenerationModal({
     setGenerateIpad(false);
     setScope(defaultScope);
     setCustomInstructions("");
+    setReplaceExisting(isEditMode);
     setSourceSets([]);
     setWorkPlan([]);
     setItems([]);
@@ -362,6 +371,11 @@ export function AutoImageGenerationModal({
 
     if (!generateIphone && !generateIpad) {
       toast.error("Select at least one device type.");
+      return;
+    }
+
+    if (isEditMode && !customInstructions.trim()) {
+      toast.error("Describe the edit you want first.");
       return;
     }
 
@@ -645,11 +659,69 @@ export function AutoImageGenerationModal({
       })),
     ];
 
+    const removeItemId = "remove-existing";
+    if (replaceExisting) {
+      uploadItems.splice(1, 0, {
+        locale: removeItemId,
+        label: "Remove existing screenshots",
+        status: "saving",
+        startedAt: Date.now(),
+        detail: "Clearing the sets being replaced…",
+      });
+    }
+
     setItems(uploadItems);
     const startedAt = Date.now();
     setBatchStartedAt(startedAt);
     setBatchElapsedMs(undefined);
     setPhase("uploading");
+
+    if (replaceExisting) {
+      try {
+        // Only the display types that are about to be re-uploaded are cleared.
+        const typesByLocalization = new Map<string, Set<string>>();
+        for (const item of toUpload) {
+          const types =
+            typesByLocalization.get(item.versionLocalizationId) ?? new Set();
+          types.add(item.displayType);
+          typesByLocalization.set(item.versionLocalizationId, types);
+        }
+
+        let removed = 0;
+        for (const [versionLocalizationId, types] of typesByLocalization) {
+          const current = await fetchLocalizationScreenshotsFromApi(
+            credentials,
+            appId,
+            versionLocalizationId
+          );
+          const ids = current.screenshots.sets
+            .filter((set) => types.has(set.displayType))
+            .flatMap((set) => set.screenshots.map((shot) => shot.id));
+          if (ids.length > 0) {
+            await deleteScreenshotsFromApi(credentials, appId, ids);
+            removed += ids.length;
+          }
+        }
+
+        setItems((prev) =>
+          prev.map((row) =>
+            row.locale === removeItemId
+              ? { ...row, status: "done", detail: `${removed} removed` }
+              : row
+          )
+        );
+      } catch (error) {
+        // Nothing new was uploaded yet; keep the generated images for a retry.
+        toast.error(
+          error instanceof Error
+            ? `Could not remove existing screenshots: ${error.message}`
+            : "Could not remove existing screenshots."
+        );
+        setPhase("review");
+        onUploaded?.();
+        return;
+      }
+    }
 
     let successCount = 0;
     let failCount = 0;
@@ -762,17 +834,30 @@ export function AutoImageGenerationModal({
                 </div>
                 <div>
                   <DialogTitle>
-                    {targetLocale
-                      ? `AI Screenshots · ${targetLocale}`
-                      : "Auto Image Generation"}
+                    {isEditMode
+                      ? `Edit Screenshots with AI · ${targetLocale}`
+                      : targetLocale
+                        ? `AI Screenshots · ${targetLocale}`
+                        : "Auto Image Generation"}
                   </DialogTitle>
                   <DialogDescription>
-                    Generate localized screenshots from{" "}
-                    <code className="font-mono text-xs">{sourceLocale}</code> for{" "}
-                    {targetLocale ? (
-                      <code className="font-mono text-xs">{targetLocale}</code>
+                    {isEditMode ? (
+                      <>
+                        Restyle the{" "}
+                        <code className="font-mono text-xs">{sourceLocale}</code>{" "}
+                        screenshots from your instructions
+                      </>
                     ) : (
-                      "multiple locales"
+                      <>
+                        Generate localized screenshots from{" "}
+                        <code className="font-mono text-xs">{sourceLocale}</code>{" "}
+                        for{" "}
+                        {targetLocale ? (
+                          <code className="font-mono text-xs">{targetLocale}</code>
+                        ) : (
+                          "multiple locales"
+                        )}
+                      </>
                     )}{" "}
                     using {provider?.label ?? "AI"}.
                   </DialogDescription>
@@ -801,9 +886,11 @@ export function AutoImageGenerationModal({
                 <p className="font-medium">How it works</p>
                 <ol className="mt-2 list-decimal space-y-1 pl-4 text-muted-foreground">
                   <li>
-                    {targetLocale
-                      ? "Screenshots are generated one at a time, preserving order within each set."
-                      : "Screenshots are generated locale by locale, preserving order within each set."}
+                    {isEditMode
+                      ? "Your edit is applied to each screenshot one at a time, preserving order within each set."
+                      : targetLocale
+                        ? "Screenshots are generated one at a time, preserving order within each set."
+                        : "Screenshots are generated locale by locale, preserving order within each set."}
                   </li>
                   <li>You review all generated images before anything uploads.</li>
                   <li>
@@ -860,7 +947,35 @@ export function AutoImageGenerationModal({
                 )}
               </div>
 
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/10 px-3 py-2.5">
+              {targetLocale && (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/10 px-3 py-2.5">
+                  <div className="space-y-0.5">
+                    <Label
+                      htmlFor="replace-existing"
+                      className="text-sm font-medium"
+                    >
+                      Replace existing screenshots
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      {replaceExisting
+                        ? `On upload, the current ${targetLocale} screenshots of the selected device types are deleted from App Store Connect first.`
+                        : "New uploads are added after the existing ones (App Store Connect allows 10 per set)."}
+                    </p>
+                  </div>
+                  <Switch
+                    id="replace-existing"
+                    checked={replaceExisting}
+                    onCheckedChange={setReplaceExisting}
+                  />
+                </div>
+              )}
+
+              <div
+                className={cn(
+                  "flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/10 px-3 py-2.5",
+                  isEditMode && "hidden"
+                )}
+              >
                 <div className="space-y-0.5">
                   <Label htmlFor="missing-only" className="text-sm font-medium">
                     {targetLocale
@@ -869,7 +984,7 @@ export function AutoImageGenerationModal({
                   </Label>
                   <p className="text-[11px] text-muted-foreground">
                     {targetLocale
-                      ? "When off, generates even if this locale already has screenshots. New uploads are added after the existing ones."
+                      ? "When off, generates even if this locale already has screenshots."
                       : "When off, regenerates for all target locales regardless of existing screenshots."}
                   </p>
                 </div>
@@ -915,11 +1030,17 @@ export function AutoImageGenerationModal({
 
               <div className="space-y-2">
                 <Label htmlFor="batch-ai-instructions">
-                  Additional instructions (optional)
+                  {isEditMode
+                    ? "What should change?"
+                    : "Additional instructions (optional)"}
                 </Label>
                 <Textarea
                   id="batch-ai-instructions"
-                  placeholder="Applied to every screenshot in this batch…"
+                  placeholder={
+                    isEditMode
+                      ? "e.g. Give every screenshot a snowy winter theme…"
+                      : "Applied to every screenshot in this batch…"
+                  }
                   value={customInstructions}
                   onChange={(event) => setCustomInstructions(event.target.value)}
                   rows={3}
@@ -958,6 +1079,8 @@ export function AutoImageGenerationModal({
               <div className="rounded-lg border border-border/60 bg-muted/10 px-3 py-2.5 text-sm text-muted-foreground">
                 Review all generated screenshots. Click any image to zoom. Upload
                 sends each locale to App Store Connect in order.
+                {replaceExisting &&
+                  " The existing screenshots of these sets are deleted first."}
               </div>
 
               {successfulCount < generated.length && (
@@ -1087,7 +1210,8 @@ export function AutoImageGenerationModal({
                     sourceLoading ||
                     planLoading ||
                     workPlan.length === 0 ||
-                    (!generateIphone && !generateIpad)
+                    (!generateIphone && !generateIpad) ||
+                    (isEditMode && !customInstructions.trim())
                   }
                 >
                   <IconSparkles className="size-4" />
@@ -1105,7 +1229,7 @@ export function AutoImageGenerationModal({
                   onClick={() => void handleUpload()}
                   disabled={!allGeneratedSuccessfully || isRegenerating}
                 >
-                  Upload to App Store Connect
+                  {replaceExisting ? "Replace on" : "Upload to"} App Store Connect
                 </Button>
               </>
             )}

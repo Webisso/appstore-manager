@@ -15,6 +15,7 @@ interface RequestBody {
   sourceWidth: number;
   sourceHeight: number;
   customInstructions?: string;
+  promptTemplate?: string;
 }
 
 export async function POST(request: Request) {
@@ -34,6 +35,7 @@ export async function POST(request: Request) {
       sourceWidth,
       sourceHeight,
       customInstructions,
+      promptTemplate,
     } = body;
 
     if (
@@ -68,6 +70,7 @@ export async function POST(request: Request) {
       sourceWidth,
       sourceHeight,
       customInstructions,
+      promptTemplate,
     });
 
     return NextResponse.json(result);

@@ -1,6 +1,7 @@
 import type { GeminiSettings } from "./types";
 import { apiPath } from "@/lib/api-path";
 import { fetchWithTimeout } from "@/lib/async-timeout";
+import { getPromptOverride } from "@/lib/prompts/storage";
 import {
   TRANSLATE_API_TIMEOUT_MS,
 } from "./timeouts";
@@ -102,7 +103,11 @@ export async function translateMetadataFromApi(
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, action: "translate" }),
+      body: JSON.stringify({
+        ...payload,
+        action: "translate",
+        promptTemplate: getPromptOverride("metadata-translation"),
+      }),
     },
     TRANSLATE_API_TIMEOUT_MS
   );
@@ -133,7 +138,11 @@ export async function correctMetadataLimitsFromApi(
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, action: "correct" }),
+      body: JSON.stringify({
+        ...payload,
+        action: "correct",
+        promptTemplate: getPromptOverride("metadata-limit-correction"),
+      }),
     },
     TRANSLATE_API_TIMEOUT_MS
   );
@@ -159,6 +168,7 @@ export interface GenerateScreenshotRequest {
   sourceWidth: number;
   sourceHeight: number;
   customInstructions?: string;
+  promptTemplate?: string;
 }
 
 export interface GenerateScreenshotResponse {

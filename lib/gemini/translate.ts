@@ -18,6 +18,8 @@ const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta";
 export interface MetadataTranslationInput extends MetadataPromptSource {
   apiKey: string;
   model: string;
+  /** User-edited prompt from Settings; the bundled default is used when empty. */
+  promptTemplate?: string;
   translationBase: Record<MetadataTranslatableField, string>;
 }
 
@@ -134,7 +136,8 @@ async function callGemini(
 export async function translateMetadataInitial(
   input: MetadataTranslationInput
 ): Promise<MetadataTranslationOutput> {
-  const template = await loadMetadataTranslationPrompt();
+  const template =
+    input.promptTemplate?.trim() || (await loadMetadataTranslationPrompt());
   const prompt = buildMetadataTranslationPrompt(template, input);
 
   const raw = await callGemini(input.apiKey, input.model, prompt);
@@ -154,6 +157,7 @@ export async function translateMetadataInitial(
 export interface MetadataLimitCorrectionInput {
   apiKey: string;
   model: string;
+  promptTemplate?: string;
   targetLocale: string;
   translation: MetadataTranslationResult;
   overLimitFields: MetadataTranslatableField[];
@@ -164,7 +168,8 @@ export interface MetadataLimitCorrectionInput {
 export async function correctMetadataLimits(
   input: MetadataLimitCorrectionInput
 ): Promise<MetadataTranslationOutput> {
-  const template = await loadMetadataLimitCorrectionPrompt();
+  const template =
+    input.promptTemplate?.trim() || (await loadMetadataLimitCorrectionPrompt());
   const prompt = buildMetadataLimitCorrectionPrompt(template, {
     targetLocale: input.targetLocale,
     name: input.translation.name,

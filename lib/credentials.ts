@@ -221,6 +221,19 @@ export async function uploadScreenshotFromApi(
   );
 }
 
+export async function deleteScreenshotsFromApi(
+  credentials: AppleCredentials,
+  appId: string,
+  screenshotIds: string[]
+): Promise<{ deleted: number }> {
+  const { SCREENSHOT_UPLOAD_TIMEOUT_MS } = await import("@/lib/gemini/timeouts");
+  return apiPost(
+    `/api/apple/apps/${appId}/screenshots/delete`,
+    { ...credentials, screenshotIds },
+    SCREENSHOT_UPLOAD_TIMEOUT_MS
+  );
+}
+
 export async function fetchGameCenterAchievementsFromApi(
   credentials: AppleCredentials,
   appId: string

@@ -6,6 +6,7 @@ import {
   IconArrowLeft,
   IconBrandApple,
   IconBrandGooglePlay,
+  IconMessage2,
   IconPhotoAi,
   IconSparkles,
 } from "@tabler/icons-react";
@@ -13,6 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { SetupForm } from "@/components/setup-form";
 import { GeminiSettingsForm } from "@/components/settings/gemini-settings-form";
 import { WiroSettingsForm } from "@/components/settings/wiro-settings-form";
+import { PromptsSettingsForm } from "@/components/settings/prompts-settings-form";
 import { PlaySettingsForm } from "@/components/settings/play-settings-form";
 import { getGeminiSettings } from "@/lib/gemini/settings";
 import { getWiroSettings } from "@/lib/wiro/settings";
@@ -29,7 +31,9 @@ export function SettingsPageContent() {
         ? "wiro"
         : tabParam === "google-play"
           ? "google-play"
-          : "apple";
+          : tabParam === "prompts"
+            ? "prompts"
+            : "apple";
   const geminiConfigured = Boolean(getGeminiSettings()?.verified);
   const wiroConfigured = Boolean(getWiroSettings()?.verified);
   const playConfigured = Boolean(getGooglePlaySettings()?.verified);
@@ -52,12 +56,13 @@ export function SettingsPageContent() {
         <div className="mb-8">
           <h1 className="text-2xl font-medium tracking-tight">Settings</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Manage your Apple, Google Play, Gemini, and Wiro integrations
+            Manage your Apple, Google Play, Gemini, and Wiro integrations and
+            AI prompts
           </p>
         </div>
 
         <Tabs value={activeTab} onValueChange={handleTabChange} className="w-full">
-          <TabsList className="mb-6 h-auto w-full justify-start gap-1 bg-muted/40 p-1">
+          <TabsList className="mb-6 h-auto w-full flex-wrap justify-start gap-1 bg-muted/40 p-1">
             <TabsTrigger
               value="apple"
               className="flex-1 gap-2 data-[state=active]:bg-background data-[state=active]:shadow-sm sm:flex-none sm:px-6"
@@ -95,6 +100,13 @@ export function SettingsPageContent() {
                 <span className="size-1.5 rounded-full bg-green-500" />
               )}
             </TabsTrigger>
+            <TabsTrigger
+              value="prompts"
+              className="flex-1 gap-2 data-[state=active]:bg-background data-[state=active]:shadow-sm sm:flex-none sm:px-6"
+            >
+              <IconMessage2 className="size-4" />
+              Prompts
+            </TabsTrigger>
           </TabsList>
 
           <TabsContent value="apple" className="mt-0">
@@ -111,6 +123,10 @@ export function SettingsPageContent() {
 
           <TabsContent value="wiro" className="mt-0">
             <WiroSettingsForm />
+          </TabsContent>
+
+          <TabsContent value="prompts" className="mt-0">
+            <PromptsSettingsForm />
           </TabsContent>
         </Tabs>
       </div>

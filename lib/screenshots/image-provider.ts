@@ -8,6 +8,9 @@ import {
   getWiroSettings,
 } from "@/lib/wiro/settings";
 
+import { screenshotPromptId } from "@/lib/prompts/definitions";
+import { getPromptOverride } from "@/lib/prompts/storage";
+
 export type ImageProviderId = "gemini" | "wiro";
 
 /** A provider that is verified and has an image model selected in Settings. */
@@ -28,7 +31,7 @@ export interface ImageProviderOption {
 
 export type ScreenshotGenerationPayload = Omit<
   GenerateScreenshotRequest,
-  "apiKey" | "model"
+  "apiKey" | "model" | "promptTemplate"
 >;
 
 const PREFERENCE_KEY = "image_generation_provider";
@@ -109,8 +112,15 @@ export function resolveImageProvider(
 
 export async function generateScreenshotWithProvider(
   provider: ImageProviderConfig,
-  payload: ScreenshotGenerationPayload
+  request: ScreenshotGenerationPayload
 ): Promise<{ imageBase64: string; mimeType: string }> {
+  const payload = {
+    ...request,
+    promptTemplate: getPromptOverride(
+      screenshotPromptId(request.sourceLocale, request.targetLocale)
+    ),
+  };
+
   if (provider.id === "wiro") {
     return generateWiroScreenshotFromApi({
       ...payload,
