@@ -69,6 +69,35 @@ interface LocaleWorkPlan {
   locale: string;
   versionLocalizationId: string;
   categories: ScreenshotDeviceCategory[];
+  /** Locale whose screenshots are sent to the AI as the reference images. */
+  sourceLocale: string;
+  sourceSets: AppScreenshotSetDetail[];
+}
+
+const PLAN_FETCH_CONCURRENCY = 6;
+
+/** Maps in order with a small worker pool, so 50 locales do not load one by one. */
+async function mapWithConcurrency<T, R>(
+  values: T[],
+  mapper: (value: T) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(values.length);
+  let next = 0;
+
+  async function worker() {
+    while (next < values.length) {
+      const index = next++;
+      results[index] = await mapper(values[index]);
+    }
+  }
+
+  await Promise.all(
+    Array.from(
+      { length: Math.min(PLAN_FETCH_CONCURRENCY, values.length) },
+      worker
+    )
+  );
+  return results;
 }
 
 type LocaleTarget = Pick<LocalizationDetail, "locale" | "versionLocalizationId">;
@@ -97,65 +126,84 @@ async function planLocaleWork(
     generateIpad: boolean;
     scope: ScreenshotGenerationScope;
     targetLocale?: string;
+    /** Edit each locale's own screenshots instead of localizing the source's. */
+    ownSource: boolean;
   }
 ): Promise<LocaleWorkPlan[]> {
   if (!credentials) return [];
 
-  const selectedCategories: ScreenshotDeviceCategory[] = [];
-  if (options.generateIphone && categoryHasScreenshots(sourceSets, "iphone")) {
-    selectedCategories.push("iphone");
-  }
-  if (options.generateIpad && categoryHasScreenshots(sourceSets, "ipad")) {
-    selectedCategories.push("ipad");
-  }
+  const requested: ScreenshotDeviceCategory[] = [];
+  if (options.generateIphone) requested.push("iphone");
+  if (options.generateIpad) requested.push("ipad");
+  if (requested.length === 0) return [];
 
-  if (selectedCategories.length === 0) return [];
+  const isSource = (loc: LocaleTarget) =>
+    Boolean(sourceLocale) && localeEquals(loc.locale, sourceLocale);
 
   const targets = localizations.filter(
     (loc) =>
       loc.versionLocalizationId &&
       (options.targetLocale
         ? localeEquals(loc.locale, options.targetLocale)
-        : !sourceLocale || !localeEquals(loc.locale, sourceLocale))
+        : // Editing covers every locale; translating skips the source itself.
+          options.ownSource || !isSource(loc))
   );
 
-  const work: LocaleWorkPlan[] = [];
-
-  for (const loc of targets) {
-    let categories = [...selectedCategories];
-
-    if (options.scope === "missing") {
-      const targetData = await fetchLocalizationScreenshotsFromApi(
-        credentials,
-        appId,
-        loc.versionLocalizationId!
-      );
-      categories = selectedCategories.filter(
-        (category) =>
-          !categoryHasScreenshots(targetData.screenshots.sets, category)
-      );
-    }
-
-    if (categories.length > 0) {
-      work.push({
+  const plans = await mapWithConcurrency(
+    targets,
+    async (loc): Promise<LocaleWorkPlan | null> => {
+      const base = {
         locale: loc.locale,
         versionLocalizationId: loc.versionLocalizationId!,
-        categories,
-      });
-    }
-  }
+      };
 
-  return work;
+      if (options.ownSource) {
+        // Each locale is edited from its own current screenshots.
+        const ownSets = isSource(loc)
+          ? sourceSets
+          : (
+              await fetchLocalizationScreenshotsFromApi(
+                credentials,
+                appId,
+                loc.versionLocalizationId!
+              )
+            ).screenshots.sets;
+        const categories = requested.filter((category) =>
+          categoryHasScreenshots(ownSets, category)
+        );
+        return categories.length > 0
+          ? { ...base, categories, sourceLocale: loc.locale, sourceSets: ownSets }
+          : null;
+      }
+
+      let categories = requested.filter((category) =>
+        categoryHasScreenshots(sourceSets, category)
+      );
+      if (categories.length > 0 && options.scope === "missing") {
+        const targetData = await fetchLocalizationScreenshotsFromApi(
+          credentials,
+          appId,
+          loc.versionLocalizationId!
+        );
+        categories = categories.filter(
+          (category) =>
+            !categoryHasScreenshots(targetData.screenshots.sets, category)
+        );
+      }
+      return categories.length > 0
+        ? { ...base, categories, sourceLocale, sourceSets }
+        : null;
+    }
+  );
+
+  return plans.filter((plan): plan is LocaleWorkPlan => plan !== null);
 }
 
-function estimateScreenshotCount(
-  sourceSets: AppScreenshotSetDetail[],
-  work: LocaleWorkPlan[]
-): number {
+function estimateScreenshotCount(work: LocaleWorkPlan[]): number {
   let total = 0;
   for (const item of work) {
     for (const category of item.categories) {
-      total += buildTasks(sourceSets, category).length;
+      total += buildTasks(item.sourceSets, category).length;
     }
   }
   return total;
@@ -171,11 +219,15 @@ export function AutoImageGenerationModal({
   onUploaded,
 }: AutoImageGenerationModalProps) {
   const sourceLocale = primaryLocale ?? localizations[0]?.locale ?? "";
-  // Running on the source locale itself edits its screenshots in place
-  // (e.g. a seasonal theme) instead of localizing them.
-  const isEditMode = Boolean(
+  // The source locale has nothing to be translated from, so a run on it
+  // always edits its own screenshots.
+  const isSourceLocaleRun = Boolean(
     targetLocale && sourceLocale && localeEquals(targetLocale, sourceLocale)
   );
+  const [editOwnScreenshots, setEditOwnScreenshots] = useState(false);
+  // Edit mode restyles each locale's own screenshots (e.g. a seasonal theme)
+  // instead of recreating the source locale's screenshots in another language.
+  const isEditMode = isSourceLocaleRun || editOwnScreenshots;
   // A single-locale run is an explicit request for that locale, so it is not
   // skipped just because the locale already has screenshots.
   const defaultScope: ScreenshotGenerationScope = targetLocale ? "all" : "missing";
@@ -186,7 +238,7 @@ export function AutoImageGenerationModal({
   const [generateIpad, setGenerateIpad] = useState(false);
   const [scope, setScope] = useState<ScreenshotGenerationScope>(defaultScope);
   const [customInstructions, setCustomInstructions] = useState("");
-  const [replaceExisting, setReplaceExisting] = useState(isEditMode);
+  const [replaceExisting, setReplaceExisting] = useState(isSourceLocaleRun);
   const [sourceSets, setSourceSets] = useState<AppScreenshotSetDetail[]>([]);
   const [sourceLoading, setSourceLoading] = useState(false);
   const [workPlan, setWorkPlan] = useState<LocaleWorkPlan[]>([]);
@@ -209,8 +261,8 @@ export function AutoImageGenerationModal({
   )?.versionLocalizationId;
 
   const estimatedCount = useMemo(
-    () => estimateScreenshotCount(sourceSets, workPlan),
-    [sourceSets, workPlan]
+    () => estimateScreenshotCount(workPlan),
+    [workPlan]
   );
 
   useEffect(() => {
@@ -268,7 +320,13 @@ export function AutoImageGenerationModal({
       localizations,
       sourceLocale,
       sourceSets,
-      { generateIphone, generateIpad, scope, targetLocale }
+      {
+        generateIphone,
+        generateIpad,
+        scope,
+        targetLocale,
+        ownSource: isEditMode,
+      }
     )
       .then((plan) => {
         if (!cancelled) setWorkPlan(plan);
@@ -291,6 +349,7 @@ export function AutoImageGenerationModal({
     localizations,
     sourceLocale,
     targetLocale,
+    isEditMode,
   ]);
 
   useEffect(() => {
@@ -304,7 +363,8 @@ export function AutoImageGenerationModal({
     setGenerateIpad(false);
     setScope(defaultScope);
     setCustomInstructions("");
-    setReplaceExisting(isEditMode);
+    setEditOwnScreenshots(false);
+    setReplaceExisting(isSourceLocaleRun);
     setSourceSets([]);
     setWorkPlan([]);
     setItems([]);
@@ -399,7 +459,13 @@ export function AutoImageGenerationModal({
         localizations,
         sourceLocale,
         setsForBatch,
-        { generateIphone, generateIpad, scope, targetLocale }
+        {
+          generateIphone,
+          generateIpad,
+          scope,
+          targetLocale,
+          ownSource: isEditMode,
+        }
       );
       setWorkPlan(plan);
     } catch (error) {
@@ -420,6 +486,7 @@ export function AutoImageGenerationModal({
     const batchTasks: Array<{
       batchTaskId: string;
       locale: string;
+      taskSourceLocale: string;
       versionLocalizationId: string;
       deviceCategory: ScreenshotDeviceCategory;
       task: ReturnType<typeof buildTasks>[number];
@@ -427,11 +494,12 @@ export function AutoImageGenerationModal({
 
     for (const work of plan) {
       for (const category of work.categories) {
-        const tasks = buildTasks(setsForBatch, category);
+        const tasks = buildTasks(work.sourceSets, category);
         for (const task of tasks) {
           batchTasks.push({
             batchTaskId: buildBatchTaskId(work.locale, task),
             locale: work.locale,
+            taskSourceLocale: work.sourceLocale,
             versionLocalizationId: work.versionLocalizationId,
             deviceCategory: category,
             task,
@@ -441,7 +509,11 @@ export function AutoImageGenerationModal({
     }
 
     if (batchTasks.length === 0) {
-      toast.error(`No source screenshots found in ${sourceLocale}.`);
+      toast.error(
+        isEditMode
+          ? "No screenshots found to edit."
+          : `No source screenshots found in ${sourceLocale}.`
+      );
       return;
     }
 
@@ -470,8 +542,14 @@ export function AutoImageGenerationModal({
     let failCount = 0;
 
     for (const batchTask of batchTasks) {
-      const { batchTaskId, locale, versionLocalizationId, deviceCategory, task } =
-        batchTask;
+      const {
+        batchTaskId,
+        locale,
+        taskSourceLocale,
+        versionLocalizationId,
+        deviceCategory,
+        task,
+      } = batchTask;
       const taskStartedAt = Date.now();
 
       setItems((prev) =>
@@ -490,7 +568,7 @@ export function AutoImageGenerationModal({
       try {
         const generatedItem = await generateAndFinalizeScreenshot(task, {
           provider,
-          sourceLocale,
+          sourceLocale: taskSourceLocale,
           targetLocale: locale,
           customInstructions: customInstructions.trim() || undefined,
         });
@@ -586,7 +664,8 @@ export function AutoImageGenerationModal({
     try {
       const generatedItem = await generateAndFinalizeScreenshot(item, {
         provider,
-        sourceLocale,
+        // In edit mode the failed item's own locale is its source.
+        sourceLocale: isEditMode ? item.locale : sourceLocale,
         targetLocale: item.locale,
         customInstructions: customInstructions.trim() || undefined,
       });
@@ -659,36 +738,51 @@ export function AutoImageGenerationModal({
       })),
     ];
 
-    const removeItemId = "remove-existing";
-    if (replaceExisting) {
-      uploadItems.splice(1, 0, {
-        locale: removeItemId,
-        label: "Remove existing screenshots",
-        status: "saving",
-        startedAt: Date.now(),
-        detail: "Clearing the sets being replaced…",
-      });
-    }
-
     setItems(uploadItems);
     const startedAt = Date.now();
     setBatchStartedAt(startedAt);
     setBatchElapsedMs(undefined);
     setPhase("uploading");
 
-    if (replaceExisting) {
-      try {
-        // Only the display types that are about to be re-uploaded are cleared.
-        const typesByLocalization = new Map<string, Set<string>>();
-        for (const item of toUpload) {
-          const types =
-            typesByLocalization.get(item.versionLocalizationId) ?? new Set();
-          types.add(item.displayType);
-          typesByLocalization.set(item.versionLocalizationId, types);
-        }
+    const updateRow = (id: string, patch: Partial<ImportProgressItem>) =>
+      setItems((prev) =>
+        prev.map((row) => (row.locale === id ? { ...row, ...patch } : row))
+      );
 
-        let removed = 0;
-        for (const [versionLocalizationId, types] of typesByLocalization) {
+    // Locale by locale, so a locale's old screenshots are only removed right
+    // before its new ones go up.
+    const groups = new Map<string, BulkGeneratedScreenshot[]>();
+    for (const item of toUpload) {
+      const group = groups.get(item.versionLocalizationId) ?? [];
+      group.push(item);
+      groups.set(item.versionLocalizationId, group);
+    }
+
+    let successCount = 0;
+    let failCount = 0;
+    let stopped = false;
+
+    for (const [versionLocalizationId, group] of groups) {
+      if (stopped) {
+        for (const item of group) {
+          updateRow(item.batchTaskId, {
+            status: "skipped",
+            detail: "Not started — an earlier locale failed",
+          });
+        }
+        continue;
+      }
+
+      if (replaceExisting) {
+        updateRow(group[0].batchTaskId, {
+          status: "saving",
+          startedAt: Date.now(),
+          detail: "Removing existing screenshots…",
+        });
+
+        try {
+          // Only the display types being re-uploaded are cleared.
+          const types = new Set(group.map((item) => item.displayType));
           const current = await fetchLocalizationScreenshotsFromApi(
             credentials,
             appId,
@@ -699,104 +793,75 @@ export function AutoImageGenerationModal({
             .flatMap((set) => set.screenshots.map((shot) => shot.id));
           if (ids.length > 0) {
             await deleteScreenshotsFromApi(credentials, appId, ids);
-            removed += ids.length;
           }
+        } catch (error) {
+          const message =
+            error instanceof Error
+              ? `Could not remove existing screenshots: ${error.message}`
+              : "Could not remove existing screenshots.";
+          for (const item of group) {
+            updateRow(item.batchTaskId, { status: "error", error: message });
+          }
+          failCount += group.length;
+          stopped = true;
+          continue;
         }
-
-        setItems((prev) =>
-          prev.map((row) =>
-            row.locale === removeItemId
-              ? { ...row, status: "done", detail: `${removed} removed` }
-              : row
-          )
-        );
-      } catch (error) {
-        // Nothing new was uploaded yet; keep the generated images for a retry.
-        toast.error(
-          error instanceof Error
-            ? `Could not remove existing screenshots: ${error.message}`
-            : "Could not remove existing screenshots."
-        );
-        setPhase("review");
-        onUploaded?.();
-        return;
       }
-    }
 
-    let successCount = 0;
-    let failCount = 0;
-
-    for (const item of toUpload) {
-      const taskStartedAt = Date.now();
-
-      setItems((prev) =>
-        prev.map((row) =>
-          row.locale === item.batchTaskId
-            ? {
-                ...row,
-                status: "saving",
-                startedAt: taskStartedAt,
-                detail: "Uploading…",
-              }
-            : row
-        )
-      );
-
-      try {
-        await uploadScreenshotFromApi(credentials, appId, {
-          versionLocalizationId: item.versionLocalizationId,
-          displayType: item.displayType,
-          fileName:
-            item.sourceFileName ??
-            `${item.displayType.toLowerCase()}-${item.index + 1}`,
-          imageBase64: item.imageBase64!,
-          mimeType: item.mimeType!,
+      let groupFailed = false;
+      for (const item of group) {
+        const taskStartedAt = Date.now();
+        updateRow(item.batchTaskId, {
+          status: "saving",
+          startedAt: taskStartedAt,
+          detail: "Uploading…",
         });
 
-        successCount++;
-        const elapsedMs = Date.now() - taskStartedAt;
-        setItems((prev) =>
-          prev.map((row) =>
-            row.locale === item.batchTaskId
-              ? {
-                  ...row,
-                  status: "done",
-                  elapsedMs,
-                  detail: "Uploaded",
-                  previewUrl: item.previewUrl,
-                  previewAlt: `${item.locale} ${item.displayLabel}`,
-                  previewWidth: item.outputWidth,
-                  previewHeight: item.outputHeight,
-                }
-              : row
-          )
-        );
-      } catch (error) {
-        failCount++;
-        const elapsedMs = Date.now() - taskStartedAt;
-        const message =
-          error instanceof Error ? error.message : "Upload failed";
+        try {
+          await uploadScreenshotFromApi(credentials, appId, {
+            versionLocalizationId: item.versionLocalizationId,
+            displayType: item.displayType,
+            fileName:
+              item.sourceFileName ??
+              `${item.displayType.toLowerCase()}-${item.index + 1}`,
+            imageBase64: item.imageBase64!,
+            mimeType: item.mimeType!,
+          });
 
-        setItems((prev) =>
-          prev.map((row) =>
-            row.locale === item.batchTaskId
-              ? {
-                  ...row,
-                  status: "error",
-                  elapsedMs,
-                  error: message,
-                }
-              : row
-          )
-        );
+          successCount++;
+          updateRow(item.batchTaskId, {
+            status: "done",
+            elapsedMs: Date.now() - taskStartedAt,
+            detail: "Uploaded",
+            previewUrl: item.previewUrl,
+            previewAlt: `${item.locale} ${item.displayLabel}`,
+            previewWidth: item.outputWidth,
+            previewHeight: item.outputHeight,
+          });
+        } catch (error) {
+          failCount++;
+          groupFailed = true;
+          updateRow(item.batchTaskId, {
+            status: "error",
+            elapsedMs: Date.now() - taskStartedAt,
+            error: error instanceof Error ? error.message : "Upload failed",
+          });
+        }
       }
+
+      // When replacing, a failure may be systematic; do not clear more locales.
+      if (groupFailed && replaceExisting) stopped = true;
     }
 
     setBatchElapsedMs(Date.now() - startedAt);
     setPhase("done");
     if (successCount > 0) onUploaded?.();
 
-    if (failCount === 0 && successCount > 0) {
+    if (stopped) {
+      toast.error(
+        `Stopped after a failure: ${successCount} uploaded. Remaining locales were not touched.`
+      );
+    } else if (failCount === 0 && successCount > 0) {
       toast.success(`Uploaded ${successCount} screenshot(s) to App Store Connect.`);
     } else if (successCount > 0) {
       toast.warning(`${successCount} uploaded, ${failCount} failed.`);
@@ -835,7 +900,7 @@ export function AutoImageGenerationModal({
                 <div>
                   <DialogTitle>
                     {isEditMode
-                      ? `Edit Screenshots with AI · ${targetLocale}`
+                      ? `Edit Screenshots with AI${targetLocale ? ` · ${targetLocale}` : ""}`
                       : targetLocale
                         ? `AI Screenshots · ${targetLocale}`
                         : "Auto Image Generation"}
@@ -843,9 +908,19 @@ export function AutoImageGenerationModal({
                   <DialogDescription>
                     {isEditMode ? (
                       <>
-                        Restyle the{" "}
-                        <code className="font-mono text-xs">{sourceLocale}</code>{" "}
-                        screenshots from your instructions
+                        Restyle{" "}
+                        {targetLocale ? (
+                          <>
+                            the{" "}
+                            <code className="font-mono text-xs">
+                              {targetLocale}
+                            </code>{" "}
+                            screenshots
+                          </>
+                        ) : (
+                          "each locale's own screenshots"
+                        )}{" "}
+                        from your instructions
                       </>
                     ) : (
                       <>
@@ -947,7 +1022,35 @@ export function AutoImageGenerationModal({
                 )}
               </div>
 
-              {targetLocale && (
+              {!isSourceLocaleRun && (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/10 px-3 py-2.5">
+                  <div className="space-y-0.5">
+                    <Label htmlFor="edit-own" className="text-sm font-medium">
+                      {targetLocale
+                        ? `Edit ${targetLocale}'s own screenshots`
+                        : "Edit each locale's own screenshots"}
+                    </Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      {editOwnScreenshots
+                        ? targetLocale
+                          ? `The AI receives the current ${targetLocale} screenshots and applies your instructions. Nothing is translated.`
+                          : "The AI receives every locale's own current screenshots and applies your instructions. Nothing is translated."
+                        : `Off: the AI receives the ${sourceLocale} screenshots and translates them.`}
+                    </p>
+                  </div>
+                  <Switch
+                    id="edit-own"
+                    checked={editOwnScreenshots}
+                    onCheckedChange={(checked) => {
+                      setEditOwnScreenshots(checked);
+                      // Edited images stand in for the ones they came from.
+                      setReplaceExisting(checked);
+                    }}
+                  />
+                </div>
+              )}
+
+              {(targetLocale || isEditMode) && (
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/10 px-3 py-2.5">
                   <div className="space-y-0.5">
                     <Label
@@ -958,7 +1061,7 @@ export function AutoImageGenerationModal({
                     </Label>
                     <p className="text-[11px] text-muted-foreground">
                       {replaceExisting
-                        ? `On upload, the current ${targetLocale} screenshots of the selected device types are deleted from App Store Connect first.`
+                        ? `On upload, ${targetLocale ? `the current ${targetLocale} screenshots` : "each locale's current screenshots"} of the selected device types are deleted from App Store Connect first.`
                         : "New uploads are added after the existing ones (App Store Connect allows 10 per set)."}
                     </p>
                   </div>
