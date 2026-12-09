@@ -26,6 +26,7 @@ import { ImportToolbar } from "@/components/import/import-toolbar";
 import { PrivacyPolicyImportModal } from "@/components/import/privacy-policy-import-modal";
 import { AutoTranslateModal } from "@/components/import/auto-translate-modal";
 import { AutoImageGenerationModal } from "@/components/import/auto-image-generation-modal";
+import { ScreenshotBackupModal } from "@/components/import/screenshot-backup-modal";
 import { NewVersionNotesModal } from "@/components/import/new-version-notes-modal";
 import { SyncUrlsModal } from "@/components/import/sync-urls-modal";
 import { GameCenterAchievementsModal } from "@/components/game-center/achievements-modal";
@@ -151,6 +152,9 @@ export function AppDetailView({
   const [autoTranslateOpen, setAutoTranslateOpen] = useState(false);
   const [newVersionNotesOpen, setNewVersionNotesOpen] = useState(false);
   const [autoImageGenerationOpen, setAutoImageGenerationOpen] = useState(false);
+  const [screenshotBackupOpen, setScreenshotBackupOpen] = useState(false);
+  // Bumped after a restore so the open screenshots tab reloads from Apple.
+  const [screenshotsRevision, setScreenshotsRevision] = useState(0);
   const [syncUrlsOpen, setSyncUrlsOpen] = useState(false);
   const [gameCenterOpen, setGameCenterOpen] = useState(false);
   const [localizationTab, setLocalizationTab] = useState<"text" | "screenshots">(
@@ -370,6 +374,7 @@ export function AppDetailView({
                 onAutoTranslate={() => setAutoTranslateOpen(true)}
                 onNewVersionNotes={() => setNewVersionNotesOpen(true)}
                 onAutoImageGeneration={() => setAutoImageGenerationOpen(true)}
+                onScreenshotBackup={() => setScreenshotBackupOpen(true)}
               />
             </div>
           </TooltipProvider>
@@ -437,7 +442,7 @@ export function AppDetailView({
 
                 <TabsContent value="screenshots" className="mt-0">
                   <LocalizationScreenshots
-                    key={`${activeLocalization.locale}-${activeLocalization.versionLocalizationId}-screenshots`}
+                    key={`${activeLocalization.locale}-${activeLocalization.versionLocalizationId}-screenshots-${screenshotsRevision}`}
                     appId={appId}
                     locale={activeLocalization.locale}
                     versionLocalizationId={
@@ -492,6 +497,14 @@ export function AppDetailView({
         appId={appId}
         primaryLocale={app.primaryLocale}
         localizations={app.localizations}
+      />
+
+      <ScreenshotBackupModal
+        open={screenshotBackupOpen}
+        onOpenChange={setScreenshotBackupOpen}
+        appId={appId}
+        localizations={app.localizations}
+        onRestored={() => setScreenshotsRevision((value) => value + 1)}
       />
 
       <SyncUrlsModal

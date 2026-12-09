@@ -9,6 +9,7 @@ interface RequestBody extends AppleCredentials {
   fileName: string;
   imageBase64: string;
   mimeType: string;
+  preserveOriginal?: boolean;
 }
 
 export async function POST(request: Request) {
@@ -24,6 +25,7 @@ export async function POST(request: Request) {
       fileName,
       imageBase64,
       mimeType,
+      preserveOriginal,
     } = body;
 
     if (
@@ -45,7 +47,7 @@ export async function POST(request: Request) {
     const result = await uploadLocalizationScreenshot(
       { issuerId, keyId, privateKey, label },
       versionLocalizationId,
-      { displayType, fileName, imageBase64, mimeType }
+      { displayType, fileName, imageBase64, mimeType, preserveOriginal }
     );
 
     return NextResponse.json(result);

@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import {
+  IconArchive,
   IconDownload,
   IconFileText,
   IconLanguage,
@@ -20,6 +21,7 @@ interface ImportToolbarProps {
   onAutoTranslate: () => void;
   onNewVersionNotes: () => void;
   onAutoImageGeneration: () => void;
+  onScreenshotBackup: () => void;
 }
 
 function IconToolbarButton({
@@ -55,6 +57,7 @@ export function ImportToolbar({
   onAutoTranslate,
   onNewVersionNotes,
   onAutoImageGeneration,
+  onScreenshotBackup,
 }: ImportToolbarProps) {
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -74,6 +77,9 @@ export function ImportToolbar({
           onClick={onAutoImageGeneration}
         >
           <IconSparkles className="size-3.5" />
+        </IconToolbarButton>
+        <IconToolbarButton label="Screenshot Backup" onClick={onScreenshotBackup}>
+          <IconArchive className="size-3.5" />
         </IconToolbarButton>
       </div>
   );

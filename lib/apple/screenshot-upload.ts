@@ -216,6 +216,8 @@ export interface ScreenshotUploadPayload {
   fileName: string;
   imageBase64: string;
   mimeType: string;
+  /** Upload the bytes untouched (backup restore) instead of resizing them. */
+  preserveOriginal?: boolean;
 }
 
 export async function uploadLocalizationScreenshot(
@@ -232,7 +234,9 @@ export async function uploadLocalizationScreenshot(
   let buffer = Buffer.from(payload.imageBase64, "base64");
   let mimeType = payload.mimeType;
 
-  if (isIphoneScreenshotDisplayType(payload.displayType)) {
+  if (payload.preserveOriginal) {
+    // Keep the exact pixels that were exported.
+  } else if (isIphoneScreenshotDisplayType(payload.displayType)) {
     const resized = await resizeIphoneScreenshot(buffer);
     buffer = Buffer.from(resized.imageBase64, "base64");
     mimeType = resized.mimeType;

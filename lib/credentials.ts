@@ -211,6 +211,7 @@ export async function uploadScreenshotFromApi(
     fileName: string;
     imageBase64: string;
     mimeType: string;
+    preserveOriginal?: boolean;
   }
 ): Promise<{ screenshotId: string; setId: string }> {
   const { SCREENSHOT_UPLOAD_TIMEOUT_MS } = await import("@/lib/gemini/timeouts");
