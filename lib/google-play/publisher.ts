@@ -3,7 +3,10 @@ import {
   parseServiceAccountJson,
   PLAY_PUBLISHER_SCOPE,
 } from "./auth";
+import { fetchWithTimeout } from "@/lib/async-timeout";
 import type { GooglePlayCredentials } from "./types";
+
+const REQUEST_TIMEOUT_MS = 3 * 60_000;
 
 export const PLAY_PUBLISHER_BASE =
   "https://androidpublisher.googleapis.com/androidpublisher/v3";
@@ -50,7 +53,7 @@ export async function publisherFetch<T>(
     }
   }
 
-  const response = await fetch(url.toString(), {
+  const response = await fetchWithTimeout(url.toString(), {
     method: options.method ?? "GET",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -62,7 +65,7 @@ export async function publisherFetch<T>(
         ? JSON.stringify(options.body)
         : undefined,
     cache: "no-store",
-  });
+  }, REQUEST_TIMEOUT_MS);
 
   if (!response.ok) {
     let detail = response.statusText;

@@ -26,15 +26,12 @@ import {
   type ImportProgressItem,
 } from "@/components/import/import-progress-panel";
 import {
-  discardPlayTransferFromApi,
   fetchAppDetailFromApi,
   fetchAppsFromApi,
   fetchLocalizationScreenshotsFromApi,
   getStoredCredentials,
   previewPlayImageFromApi,
-  publishPlayTransferFromApi,
-  stagePlayTransferFromApi,
-  startPlayTransferFromApi,
+  transferPlayLocaleFromApi,
 } from "@/lib/credentials";
 import {
   buildTransferPlan,
@@ -44,17 +41,21 @@ import {
   type TransferOptions,
   type TransferSource,
 } from "@/lib/google-play/transfer";
+import {
+  getTransferredLanguages,
+  markTransferred,
+} from "@/lib/google-play/transfer-progress";
 import type { AppSummary } from "@/lib/apple/types";
 import type { PlayStoreDetail } from "@/lib/google-play/types";
 
-type Phase = "setup" | "loading" | "review" | "uploading" | "staged" | "published";
+type Phase = "setup" | "loading" | "review" | "uploading" | "done";
 
 interface AppStoreTransferModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   detail: PlayStoreDetail;
   appName: string;
-  onPublished: () => void;
+  onSaved: () => void;
 }
 
 const DEFAULT_OPTIONS: TransferOptions = {
@@ -66,6 +67,8 @@ const DEFAULT_OPTIONS: TransferOptions = {
 };
 
 const FETCH_CONCURRENCY = 3;
+/** This many failures in a row mean the cause is not the language itself. */
+const MAX_CONSECUTIVE_FAILURES = 3;
 
 function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
@@ -173,7 +176,7 @@ export function AppStoreTransferModal({
   onOpenChange,
   detail,
   appName,
-  onPublished,
+  onSaved,
 }: AppStoreTransferModalProps) {
   const { packageName } = detail;
   const [phase, setPhase] = useState<Phase>("setup");
@@ -185,12 +188,10 @@ export function AppStoreTransferModal({
   const [source, setSource] = useState<TransferSource | null>(null);
   const [excluded, setExcluded] = useState<Set<string>>(new Set());
   const [items, setItems] = useState<ImportProgressItem[]>([]);
-  const [editId, setEditId] = useState<string | null>(null);
-  /** Failed languages; `true` when the edit may hold half of the locale. */
-  const [failures, setFailures] = useState<Map<string, boolean>>(new Map());
+  /** Languages already saved on Google Play with exactly this content. */
+  const [transferred, setTransferred] = useState<Set<string>>(new Set());
   const [batchStartedAt, setBatchStartedAt] = useState<number | undefined>();
   const [batchElapsedMs, setBatchElapsedMs] = useState<number | undefined>();
-  const [busy, setBusy] = useState(false);
   const [needsManualReview, setNeedsManualReview] = useState(false);
   const stopRequested = useRef(false);
 
@@ -234,9 +235,11 @@ export function AppStoreTransferModal({
   const overwriteCount = selected.filter((item) => item.overwrites).length;
   const missesDefault = !selected.some(
     (item) => item.language === detail.defaultLanguage
+  ) && !transferred.has(detail.defaultLanguage);
+  const savedCount = items.filter((item) => item.status === "done").length;
+  const unfinished = selected.filter((item) =>
+    items.some((row) => row.locale === item.language && row.status !== "done")
   );
-  const hasHalfWritten = [...failures.values()].some(Boolean);
-  const stagedCount = items.filter((item) => item.status === "done").length;
 
   function setOption<K extends keyof TransferOptions>(
     key: K,
@@ -258,37 +261,32 @@ export function AppStoreTransferModal({
     setSource(null);
     setExcluded(new Set());
     setItems([]);
-    setEditId(null);
-    setFailures(new Map());
+    setTransferred(new Set());
     setBatchStartedAt(undefined);
     setBatchElapsedMs(undefined);
     setNeedsManualReview(false);
   }
 
-  async function discard() {
-    if (editId) {
-      // Best effort: an edit that is never published has no effect anyway.
-      await discardPlayTransferFromApi(packageName, editId).catch(() => undefined);
-    }
-    reset();
-  }
-
   function handleOpenChange(next: boolean) {
-    if (next) {
-      onOpenChange(true);
-      return;
-    }
-    if (phase === "uploading" || phase === "loading" || busy) return;
-    if (phase === "staged") {
-      const confirmed = window.confirm(
-        "Nothing has been published yet. Close and discard the upload?"
-      );
-      if (!confirmed) return;
-      void discard();
-    } else {
+    if (!next) {
+      if (phase === "uploading" || phase === "loading") return;
       reset();
     }
-    onOpenChange(false);
+    onOpenChange(next);
+  }
+
+  /** Switches off the languages an earlier run already saved as they are now. */
+  function skipTransferred(
+    nextSource: TransferSource,
+    nextOptions: TransferOptions
+  ) {
+    const done = getTransferredLanguages(
+      packageName,
+      buildTransferPlan(nextSource, detail, nextOptions),
+      nextOptions.phoneFit
+    );
+    setTransferred(done);
+    setExcluded(new Set(done));
   }
 
   async function handleLoad() {
@@ -324,14 +322,15 @@ export function AppStoreTransferModal({
         await Promise.all(Array.from({ length: FETCH_CONCURRENCY }, worker));
       }
 
-      setSource({
+      const nextSource: TransferSource = {
         appName: appDetail.name,
         primaryLocale: appDetail.primaryLocale,
         iconUrl: app.iconUrl ? toLargeIconUrl(app.iconUrl) : undefined,
         localizations: appDetail.localizations,
         screenshots,
-      });
-      setExcluded(new Set());
+      };
+      setSource(nextSource);
+      skipTransferred(nextSource, options);
       setPhase("review");
     } catch (error) {
       toast.error(errorMessage(error, "Failed to read the App Store listing."));
@@ -339,18 +338,21 @@ export function AppStoreTransferModal({
     }
   }
 
-  async function runUpload(queue: TransferItem[], currentEditId: string) {
+  async function runUpload(queue: TransferItem[]) {
     stopRequested.current = false;
     const startedAt = Date.now();
     setBatchStartedAt(startedAt);
     setBatchElapsedMs(undefined);
     setPhase("uploading");
 
-    const nextFailures = new Map<string, boolean>();
+    // After our first save, the review in progress is our own.
+    let replaceReview = savedCount > 0;
+    let consecutiveFailures = 0;
+    let saved = 0;
+
     for (const item of queue) {
       if (stopRequested.current) {
-        nextFailures.set(item.language, failures.get(item.language) ?? false);
-        updateItem(item.language, { status: "error", error: "Stopped" });
+        updateItem(item.language, { status: "skipped", detail: "Not started" });
         continue;
       }
 
@@ -365,80 +367,63 @@ export function AppStoreTransferModal({
         detail: `${item.listing ? "Texts and " : ""}${imageCount} image(s)`,
       });
 
-      const result = await stagePlayTransferFromApi(
-        packageName,
-        currentEditId,
-        item,
-        options.phoneFit
-      );
-      const elapsedMs = Date.now() - itemStartedAt;
-      if ("error" in result) {
-        // A locale half-written earlier stays half-written until it succeeds.
-        const touched = result.touched || (failures.get(item.language) ?? false);
-        nextFailures.set(item.language, touched);
-        updateItem(item.language, {
-          status: "error",
-          elapsedMs,
-          error: result.error,
-        });
-      } else {
+      try {
+        const send = () =>
+          transferPlayLocaleFromApi(packageName, item, {
+            phoneFit: options.phoneFit,
+            replaceReview,
+          });
+        let result = await send();
+        if ("reviewInProgress" in result) {
+          replaceReview = window.confirm(
+            "Google Play is already reviewing changes for this app. Cancel that review and send those changes again together with these?"
+          );
+          if (!replaceReview) {
+            stopRequested.current = true;
+            throw new Error("Stopped: earlier changes are still in review.");
+          }
+          result = await send();
+        }
+        if ("reviewInProgress" in result) {
+          throw new Error("Earlier changes are still in review.");
+        }
+
+        replaceReview = true;
+        consecutiveFailures = 0;
+        saved++;
+        if (result.needsManualReview) setNeedsManualReview(true);
+        markTransferred(packageName, item, options.phoneFit);
         updateItem(item.language, {
           status: "done",
-          elapsedMs,
-          detail: `${item.listing ? "Texts and " : ""}${result.images} image(s) uploaded`,
+          elapsedMs: Date.now() - itemStartedAt,
+          detail: `${item.listing ? "Texts and " : ""}${result.images} image(s) saved`,
         });
+      } catch (error) {
+        updateItem(item.language, {
+          status: "error",
+          elapsedMs: Date.now() - itemStartedAt,
+          error: errorMessage(error, "Transfer failed."),
+        });
+        if (++consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) {
+          stopRequested.current = true;
+        }
       }
     }
 
-    setFailures(nextFailures);
     setBatchElapsedMs(Date.now() - startedAt);
-    setPhase("staged");
+    setPhase("done");
+    if (saved > 0) onSaved();
   }
 
-  async function handleStart() {
-    setBusy(true);
-    try {
-      const { editId: newEditId } = await startPlayTransferFromApi(packageName);
-      setEditId(newEditId);
-      setFailures(new Map());
-      setItems(
-        selected.map((item) => ({
-          locale: item.language,
-          label: `${item.appleLocale} → ${item.language}`,
-          status: "pending",
-        }))
-      );
-      setBusy(false);
-      await runUpload(selected, newEditId);
-    } catch (error) {
-      toast.error(errorMessage(error, "Could not start a Google Play edit."));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleRetry() {
-    if (!editId) return;
-    await runUpload(
-      selected.filter((item) => failures.has(item.language)),
-      editId
+  function handleStart() {
+    setItems(
+      selected.map((item) => ({
+        locale: item.language,
+        label: `${item.appleLocale} → ${item.language}`,
+        status: "pending",
+      }))
     );
-  }
-
-  async function handlePublish() {
-    if (!editId) return;
-    setBusy(true);
-    try {
-      const result = await publishPlayTransferFromApi(packageName, editId);
-      setNeedsManualReview(result.needsManualReview);
-      setEditId(null);
-      setPhase("published");
-      onPublished();
-    } catch (error) {
-      toast.error(errorMessage(error, "Google Play rejected the changes."));
-    } finally {
-      setBusy(false);
-    }
+    void runUpload(selected);
   }
 
   function toggleLanguage(language: string, include: boolean) {
@@ -462,7 +447,7 @@ export function AppStoreTransferModal({
           <DialogTitle>Import from App Store</DialogTitle>
           <DialogDescription>
             Copies texts and screenshots in every language to {packageName}.
-            Nothing is public until you publish in the last step.
+            Each language is saved on Google Play as soon as it is uploaded.
           </DialogDescription>
         </DialogHeader>
 
@@ -566,9 +551,11 @@ export function AppStoreTransferModal({
                 label="Pad phone screenshots to 9:16"
                 hint="Off keeps the iPhone ratio, which Google Play accepts. On adds side margins so the app can be featured."
                 checked={options.phoneFit === "9:16"}
-                onChange={(value) =>
-                  setOption("phoneFit", value ? "9:16" : "original")
-                }
+                onChange={(value) => {
+                  const phoneFit = value ? "9:16" : "original";
+                  setOption("phoneFit", phoneFit);
+                  if (source) skipTransferred(source, { ...options, phoneFit });
+                }}
               />
             )}
 
@@ -593,6 +580,11 @@ export function AppStoreTransferModal({
                       <p className="text-muted-foreground">Skipped: {item.blocked}</p>
                     ) : (
                       <>
+                        {transferred.has(item.language) && (
+                          <p className="text-green-600 dark:text-green-400">
+                            Already transferred
+                          </p>
+                        )}
                         {item.listing && (
                           <p className="truncate text-muted-foreground">
                             {item.listing.title} — {item.listing.shortDescription}
@@ -634,6 +626,10 @@ export function AppStoreTransferModal({
                 </p>
               )}
               <p>
+                Saved languages are sent for review right away where Google
+                Play allows it.
+              </p>
+              <p>
                 Languages with 0 images show the default language&apos;s images.
                 The 1024×500 feature graphic has no App Store equivalent; add it
                 in Play Console.
@@ -642,36 +638,32 @@ export function AppStoreTransferModal({
           </div>
         )}
 
-        {(phase === "uploading" || phase === "staged") && (
+        {(phase === "uploading" || phase === "done") && (
           <div className="min-w-0 space-y-3">
             <ImportProgressPanel
               phase={phase === "uploading" ? "importing" : "done"}
               items={items}
-              importingLabel="Uploading to a Google Play draft…"
-              doneLabel="Upload finished, not published yet"
-              savedLabel="uploaded"
+              importingLabel="Saving to Google Play…"
+              doneLabel="Transfer finished"
               savingStatusLabel="Uploading…"
               batchStartedAt={batchStartedAt}
               batchElapsedMs={batchElapsedMs}
             />
             <p className="text-xs text-muted-foreground">
               {phase === "uploading"
-                ? "Keep this tab open, and do not edit this app in Play Console until it is published: that discards the draft."
-                : hasHalfWritten
-                  ? "Some languages were only partly uploaded. Retry them, or discard everything."
-                  : failures.size > 0
-                    ? "The failed languages were not changed. Retry them, or publish the rest."
-                    : "Publishing saves the changes and, where Google Play allows it, sends them for review."}
+                ? "Keep this tab open. If it is interrupted, saved languages stay saved and are skipped next time."
+                : unfinished.length > 0
+                  ? "Saved languages are done. Retry continues with the rest."
+                  : "Everything is saved. Changes can take a few hours to appear."}
             </p>
+            {phase === "done" && needsManualReview && (
+              <p className="text-xs text-orange-700 dark:text-orange-300">
+                Google Play does not let this app send changes automatically:
+                open Publishing overview in Play Console and send them for
+                review.
+              </p>
+            )}
           </div>
-        )}
-
-        {phase === "published" && (
-          <p className="py-4 text-sm">
-            {needsManualReview
-              ? "The changes are saved. Google Play does not let this app send them automatically: open Publishing overview in Play Console and send them for review."
-              : "The changes are saved in Google Play. They can take a few hours to appear."}
-          </p>
         )}
 
         <DialogFooter>
@@ -691,15 +683,14 @@ export function AppStoreTransferModal({
           )}
           {phase === "review" && (
             <>
-              <Button variant="outline" onClick={reset} disabled={busy}>
+              <Button variant="outline" onClick={reset}>
                 Back
               </Button>
               <Button
-                onClick={() => void handleStart()}
-                disabled={busy || selected.length === 0}
+                onClick={handleStart}
+                disabled={selected.length === 0}
               >
-                {busy && <IconLoader2 className="size-4 animate-spin" />}
-                Upload {selected.length} language(s)
+                Save {selected.length} language(s) to Google Play
               </Button>
             </>
           )}
@@ -714,35 +705,18 @@ export function AppStoreTransferModal({
               Stop
             </Button>
           )}
-          {phase === "staged" && (
+          {phase === "done" && (
             <>
-              <Button
-                variant="outline"
-                disabled={busy}
-                onClick={() => void discard()}
-              >
-                Discard
-              </Button>
-              {failures.size > 0 && (
+              {unfinished.length > 0 && (
                 <Button
                   variant="outline"
-                  disabled={busy}
-                  onClick={() => void handleRetry()}
+                  onClick={() => void runUpload(unfinished)}
                 >
-                  Retry {failures.size} failed
+                  Retry {unfinished.length} language(s)
                 </Button>
               )}
-              <Button
-                onClick={() => void handlePublish()}
-                disabled={busy || hasHalfWritten || stagedCount === 0}
-              >
-                {busy && <IconLoader2 className="size-4 animate-spin" />}
-                Publish {stagedCount} language(s)
-              </Button>
+              <Button onClick={() => handleOpenChange(false)}>Done</Button>
             </>
-          )}
-          {phase === "published" && (
-            <Button onClick={() => handleOpenChange(false)}>Done</Button>
           )}
         </DialogFooter>
       </DialogContent>

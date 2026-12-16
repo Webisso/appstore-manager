@@ -532,11 +532,11 @@ export function AndroidDetailView({
         onOpenChange={setTransferOpen}
         detail={detail}
         appName={appName}
-        onPublished={() => {
+        onSaved={() => {
           loadDetail()
             .then(applyDetail)
             .catch(() =>
-              toast.error("Published, but the listing could not be reloaded.")
+              toast.error("Saved, but the listing could not be reloaded.")
             );
         }}
       />

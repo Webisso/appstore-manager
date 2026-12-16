@@ -163,13 +163,14 @@ export async function toPlayScreenshot(
   const padded = await padToCanvas(artwork.data, artwork.info, canvas);
   const pixels = await padded.removeAlpha().png().toBuffer();
 
-  if (pixels.length <= MAX_BYTES) {
-    return { data: pixels, contentType: "image/png", ...canvas };
-  }
   const jpeg = await sharp(pixels)
     .jpeg({ quality: 92, chromaSubsampling: "4:4:4" })
     .toBuffer();
-  return { data: jpeg, contentType: "image/jpeg", ...canvas };
+
+  // Flat artwork is smaller as PNG, photographic artwork by far as JPEG.
+  return pixels.length <= Math.min(jpeg.length, MAX_BYTES)
+    ? { data: pixels, contentType: "image/png", ...canvas }
+    : { data: jpeg, contentType: "image/jpeg", ...canvas };
 }
 
 export async function toPlayIcon(input: Buffer): Promise<PlayImage> {

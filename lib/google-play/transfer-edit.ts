@@ -1,6 +1,6 @@
 import { downloadAppleAsset } from "@/lib/apple/asset-download";
 import { toPlayImage, type PlayImage } from "@/lib/image/play-image";
-import { commitEdit } from "./listings";
+import { commitEdit, deleteEdit, insertEdit } from "./listings";
 import { GooglePlayPublisherError, publisherFetch } from "./publisher";
 import type { PhoneFit, TransferItem } from "./transfer";
 import type { GooglePlayCredentials } from "./types";
@@ -9,18 +9,19 @@ const UPLOAD_BASE =
   "https://androidpublisher.googleapis.com/upload/androidpublisher/v3";
 const RETRY_DELAYS_MS = [2_000, 8_000];
 
-/**
- * `touched` tells the caller whether the edit already holds part of this
- * locale. Publishing it then would leave a half-filled listing.
- */
-export class StageError extends Error {
-  touched: boolean;
+/** Fresh edits to try when Google drops one halfway. */
+const EDIT_ATTEMPTS = 3;
+const CONVERT_CONCURRENCY = 4;
 
-  constructor(message: string, touched: boolean) {
-    super(message);
-    this.name = "StageError";
-    this.touched = touched;
-  }
+/** Google is reviewing earlier changes; replacing them is the user's call. */
+export class ReviewInProgressError extends Error {}
+
+/** The edit expired, or the app was changed elsewhere in the meantime. */
+function isEditLost(error: unknown): boolean {
+  return (
+    error instanceof GooglePlayPublisherError &&
+    /create a new edit|edit has (expired|been deleted)/i.test(error.message)
+  );
 }
 
 /** Retries only rejections that guarantee nothing was stored. */
@@ -59,95 +60,131 @@ async function replaceImages(
   }
 }
 
-export type StagePayload = Pick<
+export type TransferPayload = Pick<
   TransferItem,
   "language" | "listing" | "phoneUrls" | "tabletUrls" | "iconUrl"
 >;
 
-/** Writes one locale into an open edit. Nothing is public until the commit. */
-export async function stageLocale(
+type ImageGroup = [imageType: string, images: PlayImage[]];
+
+async function prepareImages(
+  payload: TransferPayload,
+  phoneFit: PhoneFit
+): Promise<ImageGroup[]> {
+  const jobs = [
+    ...payload.phoneUrls.map((url) => ({ url, kind: "phone" as const })),
+    ...payload.tabletUrls.map((url) => ({ url, kind: "tablet" as const })),
+    ...(payload.iconUrl
+      ? [{ url: payload.iconUrl, kind: "icon" as const }]
+      : []),
+  ];
+  const images: PlayImage[] = new Array(jobs.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length) {
+      const index = next++;
+      const { url, kind } = jobs[index];
+      const asset = await downloadAppleAsset(url);
+      images[index] = await toPlayImage(asset.data, kind, phoneFit);
+    }
+  };
+  await Promise.all(Array.from({ length: CONVERT_CONCURRENCY }, worker));
+
+  const ofKind = (kind: "phone" | "tablet" | "icon") =>
+    images.filter((_, index) => jobs[index].kind === kind);
+  const tablet = ofKind("tablet");
+  const groups: ImageGroup[] = [
+    ["phoneScreenshots", ofKind("phone")],
+    ["sevenInchScreenshots", tablet],
+    ["tenInchScreenshots", tablet],
+    ["icon", ofKind("icon")],
+  ];
+  return groups.filter(([, list]) => list.length > 0);
+}
+
+/**
+ * Some apps may not send changes for review through the API; Play then says
+ * so, and the changes are left in Play Console for the user to send.
+ */
+async function commit(
   credentials: GooglePlayCredentials,
   packageName: string,
   editId: string,
-  payload: StagePayload,
-  phoneFit: PhoneFit
-): Promise<{ images: number }> {
-  let touched = false;
-
+  replaceReview: boolean
+): Promise<{ needsManualReview: boolean }> {
+  const params = {
+    changesInReviewBehavior: replaceReview
+      ? "CANCEL_IN_REVIEW_AND_SUBMIT"
+      : "ERROR_IF_IN_REVIEW",
+  };
   try {
-    // Download and convert everything before the edit is changed.
-    const convert = async (
-      urls: string[],
-      kind: "phone" | "tablet" | "icon"
-    ) => {
-      const images: PlayImage[] = [];
-      for (const url of urls) {
-        const asset = await downloadAppleAsset(url);
-        images.push(await toPlayImage(asset.data, kind, phoneFit));
-      }
-      return images;
-    };
-    const phone = await convert(payload.phoneUrls, "phone");
-    const tablet = await convert(payload.tabletUrls, "tablet");
-    const icon = await convert(payload.iconUrl ? [payload.iconUrl] : [], "icon");
-
-    const listingPath = `/applications/${packageName}/edits/${editId}/listings/${encodeURIComponent(payload.language)}`;
-    touched = true;
-
-    // The listing has to exist before Play accepts images for its language.
-    if (payload.listing) {
-      const body = payload.listing;
-      await withRetry(() =>
-        publisherFetch(credentials, listingPath, { method: "PUT", body })
-      );
-    }
-
-    const groups: Array<[string, PlayImage[]]> = [
-      ["phoneScreenshots", phone],
-      ["sevenInchScreenshots", tablet],
-      ["tenInchScreenshots", tablet],
-      ["icon", icon],
-    ];
-    let uploaded = 0;
-    for (const [imageType, images] of groups) {
-      if (images.length === 0) continue;
-      await replaceImages(credentials, listingPath, imageType, images);
-      uploaded += images.length;
-    }
-    return { images: uploaded };
+    await withRetry(() => commitEdit(credentials, packageName, editId, params));
+    return { needsManualReview: false };
   } catch (error) {
-    throw new StageError(
-      error instanceof Error ? error.message : "Transfer failed.",
-      touched
+    if (!(error instanceof GooglePlayPublisherError)) throw error;
+    if (!replaceReview && /changes in review/i.test(error.message)) {
+      throw new ReviewInProgressError(error.message);
+    }
+    if (
+      !/set the query parameter changesNotSentForReview to true/i.test(
+        error.message
+      )
+    ) {
+      throw error;
+    }
+    await withRetry(() =>
+      commitEdit(credentials, packageName, editId, {
+        ...params,
+        changesNotSentForReview: "true",
+      })
     );
+    return { needsManualReview: true };
   }
 }
 
 /**
- * Commits without cancelling a review that is already running. Some apps may
- * not send changes for review through the API; Play then says so, and the
- * changes are left in Play Console for the user to send.
+ * Transfers one language in an edit of its own. Google drops edits after a
+ * while, and whenever the app is changed elsewhere, so an edit is opened only
+ * once every image is ready and is committed right after the last upload.
  */
-export async function publishTransfer(
+export async function transferLocale(
   credentials: GooglePlayCredentials,
   packageName: string,
-  editId: string
-): Promise<{ needsManualReview: boolean }> {
-  const params = { changesInReviewBehavior: "ERROR_IF_IN_REVIEW" };
-  try {
-    await commitEdit(credentials, packageName, editId, params);
-    return { needsManualReview: false };
-  } catch (error) {
-    const manualOnly =
-      error instanceof GooglePlayPublisherError &&
-      /set the query parameter changesNotSentForReview to true/i.test(
-        error.message
+  payload: TransferPayload,
+  options: { phoneFit: PhoneFit; replaceReview: boolean }
+): Promise<{ images: number; needsManualReview: boolean }> {
+  const groups = await prepareImages(payload, options.phoneFit);
+
+  for (let attempt = 1; ; attempt++) {
+    const editId = await withRetry(() => insertEdit(credentials, packageName));
+    try {
+      const listingPath = `/applications/${packageName}/edits/${editId}/listings/${encodeURIComponent(payload.language)}`;
+      // The listing has to exist before Play accepts images for its language.
+      if (payload.listing) {
+        const body = payload.listing;
+        await withRetry(() =>
+          publisherFetch(credentials, listingPath, { method: "PUT", body })
+        );
+      }
+      for (const [imageType, images] of groups) {
+        await replaceImages(credentials, listingPath, imageType, images);
+      }
+
+      const result = await commit(
+        credentials,
+        packageName,
+        editId,
+        options.replaceReview
       );
-    if (!manualOnly) throw error;
-    await commitEdit(credentials, packageName, editId, {
-      ...params,
-      changesNotSentForReview: "true",
-    });
-    return { needsManualReview: true };
+      return {
+        ...result,
+        images: groups.reduce((total, [, list]) => total + list.length, 0),
+      };
+    } catch (error) {
+      if (isEditLost(error) && attempt < EDIT_ATTEMPTS) continue;
+      // Uncommitted edits have no effect; removing them is only tidy.
+      await deleteEdit(credentials, packageName, editId).catch(() => undefined);
+      throw error;
+    }
   }
 }

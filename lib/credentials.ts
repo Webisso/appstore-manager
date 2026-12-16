@@ -293,82 +293,33 @@ export async function savePlayStoreListingFromApi(
 }
 
 /** Uploading one locale can mean 8 phone and 2 × 8 tablet images in a row. */
-const PLAY_STAGE_TIMEOUT_MS = 15 * 60_000;
+const PLAY_TRANSFER_TIMEOUT_MS = 20 * 60_000;
 
-async function playTransferPost(
+/** Uploads one language and saves it on Google Play. */
+export async function transferPlayLocaleFromApi(
   packageName: string,
-  body: Record<string, unknown>,
-  timeoutMs?: number
-): Promise<Response> {
-  return fetchWithTimeout(
+  item: import("@/lib/google-play/transfer").TransferItem,
+  options: {
+    phoneFit: import("@/lib/google-play/transfer").PhoneFit;
+    replaceReview: boolean;
+  }
+): Promise<
+  | { images: number; needsManualReview: boolean }
+  | { reviewInProgress: true }
+> {
+  const response = await fetchWithTimeout(
     apiPath(`/api/google-play/apps/${encodeURIComponent(packageName)}/transfer`),
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(playRequestBody(body)),
+      body: JSON.stringify(playRequestBody({ item, ...options })),
     },
-    timeoutMs
+    PLAY_TRANSFER_TIMEOUT_MS
   );
-}
-
-async function readPlayTransfer<T>(response: Response): Promise<T> {
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error ?? "Request failed.");
-  return data as T;
-}
-
-export async function startPlayTransferFromApi(
-  packageName: string
-): Promise<{ editId: string }> {
-  return readPlayTransfer(await playTransferPost(packageName, { action: "start" }));
-}
-
-/**
- * Never throws: the caller needs to know whether a failed locale was already
- * partly written. A lost connection counts as written, since it may have been.
- */
-export async function stagePlayTransferFromApi(
-  packageName: string,
-  editId: string,
-  item: import("@/lib/google-play/transfer").TransferItem,
-  phoneFit: import("@/lib/google-play/transfer").PhoneFit
-): Promise<{ images: number } | { error: string; touched: boolean }> {
-  try {
-    const response = await playTransferPost(
-      packageName,
-      { action: "stage", editId, item, phoneFit },
-      PLAY_STAGE_TIMEOUT_MS
-    );
-    const data = await response.json();
-    if (response.ok) return { images: data.images };
-    return {
-      error: data.error ?? "Transfer failed.",
-      touched: data.touched ?? true,
-    };
-  } catch (error) {
-    return {
-      error: error instanceof Error ? error.message : "Transfer failed.",
-      touched: true,
-    };
-  }
-}
-
-export async function publishPlayTransferFromApi(
-  packageName: string,
-  editId: string
-): Promise<{ needsManualReview: boolean }> {
-  return readPlayTransfer(
-    await playTransferPost(packageName, { action: "publish", editId })
-  );
-}
-
-export async function discardPlayTransferFromApi(
-  packageName: string,
-  editId: string
-): Promise<void> {
-  await readPlayTransfer(
-    await playTransferPost(packageName, { action: "discard", editId })
-  );
+  if (data.reviewInProgress) return { reviewInProgress: true };
+  if (!response.ok) throw new Error(data.error ?? "Transfer failed.");
+  return data as { images: number; needsManualReview: boolean };
 }
 
 /** Converted image as an object URL; the caller revokes it. */
