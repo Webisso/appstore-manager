@@ -21,6 +21,8 @@ export class GooglePlayPublisherError extends Error {
 export interface PublisherFetchOptions {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   body?: unknown;
+  /** Raw media upload; sent as-is instead of the JSON `body`. */
+  media?: { data: Buffer; contentType: string };
   searchParams?: Record<string, string | number | undefined>;
 }
 
@@ -52,10 +54,13 @@ export async function publisherFetch<T>(
     method: options.method ?? "GET",
     headers: {
       Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "application/json",
+      "Content-Type": options.media?.contentType ?? "application/json",
     },
-    body:
-      options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    body: options.media
+      ? new Uint8Array(options.media.data)
+      : options.body !== undefined
+        ? JSON.stringify(options.body)
+        : undefined,
     cache: "no-store",
   });
 

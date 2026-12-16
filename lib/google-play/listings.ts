@@ -29,7 +29,7 @@ interface ListingsListResponse {
   listings?: ListingResponse[];
 }
 
-function mapListing(raw: ListingResponse): PlayStoreListing | null {
+export function mapListing(raw: ListingResponse): PlayStoreListing | null {
   if (!raw.language) return null;
   return {
     language: raw.language,
@@ -40,7 +40,7 @@ function mapListing(raw: ListingResponse): PlayStoreListing | null {
   };
 }
 
-async function insertEdit(
+export async function insertEdit(
   credentials: GooglePlayCredentials,
   packageName: string
 ): Promise<string> {
@@ -57,7 +57,7 @@ async function insertEdit(
   return edit.id;
 }
 
-async function deleteEdit(
+export async function deleteEdit(
   credentials: GooglePlayCredentials,
   packageName: string,
   editId: string
@@ -69,15 +69,16 @@ async function deleteEdit(
   );
 }
 
-async function commitEdit(
+export async function commitEdit(
   credentials: GooglePlayCredentials,
   packageName: string,
-  editId: string
+  editId: string,
+  searchParams?: Record<string, string>
 ): Promise<void> {
   await publisherFetch(
     credentials,
     `/applications/${packageName}/edits/${editId}:commit`,
-    { method: "POST", body: {} }
+    { method: "POST", body: {}, searchParams }
   );
 }
 

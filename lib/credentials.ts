@@ -291,3 +291,103 @@ export async function savePlayStoreListingFromApi(
     playRequestBody({ packageName, listing })
   );
 }
+
+/** Uploading one locale can mean 8 phone and 2 × 8 tablet images in a row. */
+const PLAY_STAGE_TIMEOUT_MS = 15 * 60_000;
+
+async function playTransferPost(
+  packageName: string,
+  body: Record<string, unknown>,
+  timeoutMs?: number
+): Promise<Response> {
+  return fetchWithTimeout(
+    apiPath(`/api/google-play/apps/${encodeURIComponent(packageName)}/transfer`),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(playRequestBody(body)),
+    },
+    timeoutMs
+  );
+}
+
+async function readPlayTransfer<T>(response: Response): Promise<T> {
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error ?? "Request failed.");
+  return data as T;
+}
+
+export async function startPlayTransferFromApi(
+  packageName: string
+): Promise<{ editId: string }> {
+  return readPlayTransfer(await playTransferPost(packageName, { action: "start" }));
+}
+
+/**
+ * Never throws: the caller needs to know whether a failed locale was already
+ * partly written. A lost connection counts as written, since it may have been.
+ */
+export async function stagePlayTransferFromApi(
+  packageName: string,
+  editId: string,
+  item: import("@/lib/google-play/transfer").TransferItem,
+  phoneFit: import("@/lib/google-play/transfer").PhoneFit
+): Promise<{ images: number } | { error: string; touched: boolean }> {
+  try {
+    const response = await playTransferPost(
+      packageName,
+      { action: "stage", editId, item, phoneFit },
+      PLAY_STAGE_TIMEOUT_MS
+    );
+    const data = await response.json();
+    if (response.ok) return { images: data.images };
+    return {
+      error: data.error ?? "Transfer failed.",
+      touched: data.touched ?? true,
+    };
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "Transfer failed.",
+      touched: true,
+    };
+  }
+}
+
+export async function publishPlayTransferFromApi(
+  packageName: string,
+  editId: string
+): Promise<{ needsManualReview: boolean }> {
+  return readPlayTransfer(
+    await playTransferPost(packageName, { action: "publish", editId })
+  );
+}
+
+export async function discardPlayTransferFromApi(
+  packageName: string,
+  editId: string
+): Promise<void> {
+  await readPlayTransfer(
+    await playTransferPost(packageName, { action: "discard", editId })
+  );
+}
+
+/** Converted image as an object URL; the caller revokes it. */
+export async function previewPlayImageFromApi(
+  url: string,
+  kind: import("@/lib/google-play/transfer").PlayImageKind,
+  phoneFit: import("@/lib/google-play/transfer").PhoneFit
+): Promise<{ url: string; size: string }> {
+  const response = await fetchWithTimeout(apiPath("/api/image/play-screenshot"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ url, kind, phoneFit }),
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.error ?? "Preview failed.");
+  }
+  return {
+    url: URL.createObjectURL(await response.blob()),
+    size: response.headers.get("X-Image-Size") ?? "",
+  };
+}

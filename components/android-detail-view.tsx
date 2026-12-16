@@ -5,6 +5,7 @@ import Link from "next/link";
 import {
   IconArrowLeft,
   IconBrandAndroid,
+  IconBrandApple,
   IconDeviceFloppy,
   IconLoader2,
   IconRotate,
@@ -25,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AppStoreTransferModal } from "@/components/import/app-store-transfer-modal";
 import { cn } from "@/lib/utils";
 import { PLAY_LISTING_LIMITS } from "@/lib/google-play/listing-limits";
 import {
@@ -303,6 +305,7 @@ export function AndroidDetailView({
   const [error, setError] = useState<string | null>(null);
   const [selectedLanguage, setSelectedLanguage] = useState("");
   const [dirtyLocales, setDirtyLocales] = useState<Set<string>>(new Set());
+  const [transferOpen, setTransferOpen] = useState(false);
 
   const loadDetail = useCallback(async () => {
     if (!getGooglePlaySettings()) {
@@ -452,7 +455,21 @@ export function AndroidDetailView({
               {packageName}
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setTransferOpen(true)}
+              disabled={dirtyLocales.size > 0}
+              title={
+                dirtyLocales.size > 0
+                  ? "Save or reset your changes first"
+                  : undefined
+              }
+            >
+              <IconBrandApple className="size-4" />
+              Import from App Store
+            </Button>
             <Badge variant="outline">Default: {detail.defaultLanguage}</Badge>
             <Badge variant="secondary">
               {detail.listings.length} listing
@@ -509,6 +526,20 @@ export function AndroidDetailView({
           </>
         )}
       </div>
+
+      <AppStoreTransferModal
+        open={transferOpen}
+        onOpenChange={setTransferOpen}
+        detail={detail}
+        appName={appName}
+        onPublished={() => {
+          loadDetail()
+            .then(applyDetail)
+            .catch(() =>
+              toast.error("Published, but the listing could not be reloaded.")
+            );
+        }}
+      />
     </div>
   );
 }

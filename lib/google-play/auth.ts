@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { SignJWT, importPKCS8 } from "jose";
 import type { GooglePlayServiceAccount } from "./types";
 
@@ -40,10 +41,27 @@ export function parseServiceAccountJson(json: string): GooglePlayServiceAccount 
   return account;
 }
 
+/** Tokens live for an hour; a store transfer makes hundreds of calls in a row. */
+const TOKEN_REUSE_MS = 45 * 60 * 1000;
+const tokenCache = new Map<string, { token: string; expiresAt: number }>();
+
 export async function getGoogleAccessToken(
   serviceAccount: GooglePlayServiceAccount,
   scopes: string[]
 ): Promise<string> {
+  // Keyed by the private key itself, so only its holder can reuse a token.
+  const cacheKey = createHash("sha256")
+    .update(
+      JSON.stringify([
+        serviceAccount.client_email,
+        serviceAccount.private_key,
+        scopes,
+      ])
+    )
+    .digest("hex");
+  const cached = tokenCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) return cached.token;
+
   const normalizedKey = normalizePrivateKey(serviceAccount.private_key);
   const cryptoKey = await importPKCS8(normalizedKey, "RS256");
   const now = Math.floor(Date.now() / 1000);
@@ -79,6 +97,10 @@ export async function getGoogleAccessToken(
     );
   }
 
+  tokenCache.set(cacheKey, {
+    token: data.access_token,
+    expiresAt: Date.now() + TOKEN_REUSE_MS,
+  });
   return data.access_token;
 }
 
