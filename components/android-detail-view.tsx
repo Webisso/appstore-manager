@@ -6,6 +6,7 @@ import {
   IconArrowLeft,
   IconBrandAndroid,
   IconBrandApple,
+  IconBrush,
   IconDeviceFloppy,
   IconLoader2,
   IconRotate,
@@ -26,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
+import { FastEditModal } from "@/components/fast-edit/fast-edit-modal";
 import { AppStoreTransferModal } from "@/components/import/app-store-transfer-modal";
 import { cn } from "@/lib/utils";
 import { PLAY_LISTING_LIMITS } from "@/lib/google-play/listing-limits";
@@ -34,6 +36,7 @@ import {
   savePlayStoreListingFromApi,
 } from "@/lib/credentials";
 import { getGooglePlaySettings } from "@/lib/google-play/settings";
+import { createPlayFastEditStore } from "@/lib/screenshots/fast-edit";
 import type {
   PlayStoreDetail,
   PlayStoreListing,
@@ -306,6 +309,7 @@ export function AndroidDetailView({
   const [selectedLanguage, setSelectedLanguage] = useState("");
   const [dirtyLocales, setDirtyLocales] = useState<Set<string>>(new Set());
   const [transferOpen, setTransferOpen] = useState(false);
+  const [fastEditOpen, setFastEditOpen] = useState(false);
 
   const loadDetail = useCallback(async () => {
     if (!getGooglePlaySettings()) {
@@ -459,6 +463,14 @@ export function AndroidDetailView({
             <Button
               type="button"
               size="sm"
+              onClick={() => setFastEditOpen(true)}
+            >
+              <IconBrush className="size-4" />
+              Fast Edit Screenshot
+            </Button>
+            <Button
+              type="button"
+              size="sm"
               onClick={() => setTransferOpen(true)}
               disabled={dirtyLocales.size > 0}
               title={
@@ -526,6 +538,12 @@ export function AndroidDetailView({
           </>
         )}
       </div>
+
+      <FastEditModal
+        open={fastEditOpen}
+        onOpenChange={setFastEditOpen}
+        store={createPlayFastEditStore(detail)}
+      />
 
       <AppStoreTransferModal
         open={transferOpen}

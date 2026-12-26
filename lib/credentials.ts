@@ -342,3 +342,90 @@ export async function previewPlayImageFromApi(
     size: response.headers.get("X-Image-Size") ?? "",
   };
 }
+
+/** Apple processes each image before it can take the old one's place. */
+const REPLACE_SCREENSHOT_TIMEOUT_MS = 8 * 60_000;
+
+/** Paints over one App Store screenshot and keeps its position. */
+export async function replaceScreenshotFromApi(
+  credentials: AppleCredentials,
+  appId: string,
+  payload: { setId: string; screenshotId: string; overlayBase64: string }
+): Promise<{ screenshotId: string }> {
+  return apiPost(
+    `/api/apple/apps/${appId}/screenshots/replace`,
+    { ...credentials, ...payload },
+    REPLACE_SCREENSHOT_TIMEOUT_MS
+  );
+}
+
+export async function fetchPlayScreenshotsFromApi(
+  packageName: string,
+  languages: string[],
+  imageTypes?: import("@/lib/google-play/types").PlayScreenshotType[]
+): Promise<{
+  screenshots: Record<
+    string,
+    Partial<
+      Record<
+        import("@/lib/google-play/types").PlayScreenshotType,
+        import("@/lib/google-play/types").PlayScreenshot[]
+      >
+    >
+  >;
+}> {
+  return apiPost(
+    `/api/google-play/apps/${encodeURIComponent(packageName)}/screenshots`,
+    playRequestBody({ languages, imageTypes }),
+    REPLACE_SCREENSHOT_TIMEOUT_MS
+  );
+}
+
+/** Paints over one Google Play screenshot and keeps its position. */
+export async function replacePlayScreenshotFromApi(
+  packageName: string,
+  payload: {
+    language: string;
+    imageType: string;
+    index: number;
+    key: string;
+    overlayBase64: string;
+    replaceReview: boolean;
+  }
+): Promise<{ needsManualReview: boolean } | { reviewInProgress: true }> {
+  const response = await fetchWithTimeout(
+    apiPath(
+      `/api/google-play/apps/${encodeURIComponent(packageName)}/screenshots/replace`
+    ),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(playRequestBody(payload)),
+    },
+    PLAY_TRANSFER_TIMEOUT_MS
+  );
+  const data = await response.json();
+  if (data.reviewInProgress) return { reviewInProgress: true };
+  if (!response.ok) throw new Error(data.error ?? "Failed to replace screenshot.");
+  return data as { needsManualReview: boolean };
+}
+
+/** Store image bytes through our server; the stores' CDNs send no CORS headers. */
+export async function downloadStoreImageFromApi(
+  store: "apple" | "google-play",
+  url: string
+): Promise<Blob> {
+  const response = await fetchWithTimeout(
+    apiPath(`/api/${store}/screenshot-asset`),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    }
+  );
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new Error(data?.error ?? "Failed to download image.");
+  }
+  return response.blob();
+}

@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
-import { IconArrowLeft, IconDeviceGamepad2, IconFileText, IconLink, IconPhoto, IconWorld } from "@tabler/icons-react";
+import { IconArrowLeft, IconBrush, IconDeviceGamepad2, IconFileText, IconLink, IconPhoto, IconWorld } from "@tabler/icons-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -22,6 +22,7 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { LocalizationEditor } from "@/components/localization-editor";
 import { LocalizationScreenshots } from "@/components/localization-screenshots";
+import { FastEditModal } from "@/components/fast-edit/fast-edit-modal";
 import { ImportToolbar } from "@/components/import/import-toolbar";
 import { PrivacyPolicyImportModal } from "@/components/import/privacy-policy-import-modal";
 import { AutoTranslateModal } from "@/components/import/auto-translate-modal";
@@ -37,6 +38,7 @@ import {
   TabsTrigger,
 } from "@/components/ui/tabs";
 import type { AppDetail, LocalizationDetail } from "@/lib/apple/types";
+import { createAppleFastEditStore } from "@/lib/screenshots/fast-edit";
 
 interface AppDetailViewProps {
   app: AppDetail;
@@ -153,7 +155,8 @@ export function AppDetailView({
   const [newVersionNotesOpen, setNewVersionNotesOpen] = useState(false);
   const [autoImageGenerationOpen, setAutoImageGenerationOpen] = useState(false);
   const [screenshotBackupOpen, setScreenshotBackupOpen] = useState(false);
-  // Bumped after a restore so the open screenshots tab reloads from Apple.
+  const [fastEditOpen, setFastEditOpen] = useState(false);
+  // Bumped after a restore or fast edit so the open screenshots tab reloads from Apple.
   const [screenshotsRevision, setScreenshotsRevision] = useState(0);
   const [syncUrlsOpen, setSyncUrlsOpen] = useState(false);
   const [gameCenterOpen, setGameCenterOpen] = useState(false);
@@ -353,6 +356,14 @@ export function AppDetailView({
           </div>
           <TooltipProvider>
             <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => setFastEditOpen(true)}
+              >
+                <IconBrush className="size-3.5" />
+                Fast Edit Screenshot
+              </Button>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -505,6 +516,17 @@ export function AppDetailView({
         appId={appId}
         localizations={app.localizations}
         onRestored={() => setScreenshotsRevision((value) => value + 1)}
+      />
+
+      <FastEditModal
+        open={fastEditOpen}
+        onOpenChange={setFastEditOpen}
+        store={createAppleFastEditStore(
+          appId,
+          app.localizations,
+          app.primaryLocale
+        )}
+        onSaved={() => setScreenshotsRevision((value) => value + 1)}
       />
 
       <SyncUrlsModal
