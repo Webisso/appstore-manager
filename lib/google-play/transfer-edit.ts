@@ -25,7 +25,7 @@ function isEditLost(error: unknown): boolean {
 }
 
 /** Retries only rejections that guarantee nothing was stored. */
-async function withRetry<T>(run: () => Promise<T>): Promise<T> {
+export async function withRetry<T>(run: () => Promise<T>): Promise<T> {
   for (const delay of RETRY_DELAYS_MS) {
     try {
       return await run();
@@ -40,6 +40,21 @@ async function withRetry<T>(run: () => Promise<T>): Promise<T> {
   return run();
 }
 
+/** Play appends the image to the end of its list. */
+export async function uploadImage(
+  credentials: GooglePlayCredentials,
+  path: string,
+  image: Pick<PlayImage, "data" | "contentType">
+): Promise<void> {
+  await withRetry(() =>
+    publisherFetch(credentials, `${UPLOAD_BASE}${path}`, {
+      method: "POST",
+      searchParams: { uploadType: "media" },
+      media: { data: image.data, contentType: image.contentType },
+    })
+  );
+}
+
 async function replaceImages(
   credentials: GooglePlayCredentials,
   listingPath: string,
@@ -50,13 +65,7 @@ async function replaceImages(
   await withRetry(() => publisherFetch(credentials, path, { method: "DELETE" }));
   // One at a time: Play shows screenshots in upload order.
   for (const image of images) {
-    await withRetry(() =>
-      publisherFetch(credentials, `${UPLOAD_BASE}${path}`, {
-        method: "POST",
-        searchParams: { uploadType: "media" },
-        media: { data: image.data, contentType: image.contentType },
-      })
-    );
+    await uploadImage(credentials, path, image);
   }
 }
 
@@ -143,9 +152,32 @@ async function commit(
 }
 
 /**
- * Transfers one language in an edit of its own. Google drops edits after a
- * while, and whenever the app is changed elsewhere, so an edit is opened only
- * once every image is ready and is committed right after the last upload.
+ * Runs `write` in an edit of its own and commits it. Google drops edits after
+ * a while, and whenever the app is changed elsewhere; then it starts over.
+ */
+export async function saveInEdit(
+  credentials: GooglePlayCredentials,
+  packageName: string,
+  replaceReview: boolean,
+  write: (editPath: string) => Promise<void>
+): Promise<{ needsManualReview: boolean }> {
+  for (let attempt = 1; ; attempt++) {
+    const editId = await withRetry(() => insertEdit(credentials, packageName));
+    try {
+      await write(`/applications/${packageName}/edits/${editId}`);
+      return await commit(credentials, packageName, editId, replaceReview);
+    } catch (error) {
+      if (isEditLost(error) && attempt < EDIT_ATTEMPTS) continue;
+      // Uncommitted edits have no effect; removing them is only tidy.
+      await deleteEdit(credentials, packageName, editId).catch(() => undefined);
+      throw error;
+    }
+  }
+}
+
+/**
+ * Transfers one language. The edit is opened only once every image is ready
+ * and is committed right after the last upload.
  */
 export async function transferLocale(
   credentials: GooglePlayCredentials,
@@ -155,10 +187,12 @@ export async function transferLocale(
 ): Promise<{ images: number; needsManualReview: boolean }> {
   const groups = await prepareImages(payload, options.phoneFit);
 
-  for (let attempt = 1; ; attempt++) {
-    const editId = await withRetry(() => insertEdit(credentials, packageName));
-    try {
-      const listingPath = `/applications/${packageName}/edits/${editId}/listings/${encodeURIComponent(payload.language)}`;
+  const result = await saveInEdit(
+    credentials,
+    packageName,
+    options.replaceReview,
+    async (editPath) => {
+      const listingPath = `${editPath}/listings/${encodeURIComponent(payload.language)}`;
       // The listing has to exist before Play accepts images for its language.
       if (payload.listing) {
         const body = payload.listing;
@@ -169,22 +203,10 @@ export async function transferLocale(
       for (const [imageType, images] of groups) {
         await replaceImages(credentials, listingPath, imageType, images);
       }
-
-      const result = await commit(
-        credentials,
-        packageName,
-        editId,
-        options.replaceReview
-      );
-      return {
-        ...result,
-        images: groups.reduce((total, [, list]) => total + list.length, 0),
-      };
-    } catch (error) {
-      if (isEditLost(error) && attempt < EDIT_ATTEMPTS) continue;
-      // Uncommitted edits have no effect; removing them is only tidy.
-      await deleteEdit(credentials, packageName, editId).catch(() => undefined);
-      throw error;
     }
-  }
+  );
+  return {
+    ...result,
+    images: groups.reduce((total, [, list]) => total + list.length, 0),
+  };
 }

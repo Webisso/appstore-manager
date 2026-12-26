@@ -82,7 +82,7 @@ export async function commitEdit(
   );
 }
 
-async function withReadEdit<T>(
+export async function withReadEdit<T>(
   credentials: GooglePlayCredentials,
   packageName: string,
   fn: (editId: string) => Promise<T>
