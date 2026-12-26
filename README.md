@@ -74,6 +74,7 @@ Every push to `main` triggers the [GitHub Actions workflow](.github/workflows/de
 | **Sync URLs** | Sync support / marketing URLs from the primary locale to other languages |
 | **Auto Translate** | Translate metadata with Gemini; auto-correct when limits are exceeded |
 | **Auto Image Generation** | Generate localized screenshots for target locales from a source locale |
+| **Fast Edit Screenshot** | Paint over one source screenshot, or edit it with a Wiro AI prompt, and repeat it on the same screenshot in every locale (App Store and Google Play) |
 
 ### AI integrations
 
@@ -272,6 +273,7 @@ appstore-manager/
 | `POST /api/apple/apps/[appId]/import/urls` | Import support / marketing URLs |
 | `POST /api/apple/apps/[appId]/screenshots` | Fetch screenshots |
 | `POST /api/apple/apps/[appId]/screenshots/upload` | Upload screenshot |
+| `POST /api/apple/apps/[appId]/screenshots/replace` | Paint over a screenshot in place |
 
 ### Gemini (`/api/gemini/*`)
 

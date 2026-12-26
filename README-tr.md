@@ -74,6 +74,7 @@ Her `main` branch push'unda [GitHub Actions workflow](.github/workflows/deploy-g
 | **Sync URLs** | Birincil locale'deki support / marketing URL'lerini diğer dillere senkronize etme |
 | **Auto Translate** | Gemini ile metadata çevirisi; limit aşımlarında otomatik düzeltme |
 | **Auto Image Generation** | Kaynak locale ekran görüntülerinden hedef dillere AI ile lokalize görsel üretimi |
+| **Fast Edit Screenshot** | Ana dildeki bir ekran görüntüsünü fırçayla boyayıp veya Wiro AI prompt'uyla düzenleyip aynı sıradaki görsele tüm dillerde uygulama (App Store ve Google Play) |
 
 ### AI entegrasyonları
 
@@ -272,6 +273,7 @@ appstore-manager/
 | `POST /api/apple/apps/[appId]/import/urls` | Support / marketing URL import |
 | `POST /api/apple/apps/[appId]/screenshots` | Ekran görüntülerini getir |
 | `POST /api/apple/apps/[appId]/screenshots/upload` | Ekran görüntüsü yükle |
+| `POST /api/apple/apps/[appId]/screenshots/replace` | Ekran görüntüsünü yerinde boya |
 
 ### Gemini (`/api/gemini/*`)
 
