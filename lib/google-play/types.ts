@@ -40,3 +40,18 @@ export interface PlayStoreListingSavePayload {
   fullDescription: string;
   video?: string;
 }
+
+export const PLAY_SCREENSHOT_TYPES = [
+  "phoneScreenshots",
+  "sevenInchScreenshots",
+  "tenInchScreenshots",
+] as const;
+
+export type PlayScreenshotType = (typeof PLAY_SCREENSHOT_TYPES)[number];
+
+export interface PlayScreenshot {
+  id: string;
+  /** Changes whenever the image does. */
+  key: string;
+  url: string;
+}
