@@ -189,6 +189,8 @@ export interface GenerateScreenshotOptions {
   sourceLocale: string;
   targetLocale: string;
   customInstructions?: string;
+  /** Prompt edited for this run only; the saved prompt is used when empty. */
+  promptTemplate?: string;
 }
 
 export async function generateAndFinalizeScreenshot(
@@ -206,6 +208,7 @@ export async function generateAndFinalizeScreenshot(
     sourceWidth: task.sourceWidth,
     sourceHeight: task.sourceHeight,
     customInstructions: options.customInstructions,
+    promptTemplate: options.promptTemplate,
   });
 
   const finalized = await finalizeGeneratedImage(

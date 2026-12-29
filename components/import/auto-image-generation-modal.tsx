@@ -41,6 +41,7 @@ import {
   ImageProviderPicker,
   useImageProvider,
 } from "@/components/import/image-provider-picker";
+import { RunPromptEditor } from "@/components/import/run-prompt-editor";
 import { localeEquals } from "@/lib/localization-match";
 import {
   IPAD_UPLOAD_DIMENSIONS_LABEL,
@@ -63,6 +64,7 @@ import type {
   LocalizationDetail,
   ScreenshotDeviceCategory,
 } from "@/lib/apple/types";
+import type { PromptId } from "@/lib/prompts/definitions";
 import { cn } from "@/lib/utils";
 
 interface LocaleWorkPlan {
@@ -238,6 +240,17 @@ export function AutoImageGenerationModal({
   const [generateIpad, setGenerateIpad] = useState(false);
   const [scope, setScope] = useState<ScreenshotGenerationScope>(defaultScope);
   const [customInstructions, setCustomInstructions] = useState("");
+  // Prompts edited for this run; editing and localizing use different ones.
+  const [runPrompts, setRunPrompts] = useState<
+    Partial<Record<PromptId, string>>
+  >({});
+  const promptId: PromptId = isEditMode
+    ? "screenshot-edit"
+    : "screenshot-localization";
+  const runPrompt = runPrompts[promptId];
+  // The edit can be described in the instructions or in the prompt itself.
+  const needsInstructions =
+    isEditMode && !customInstructions.trim() && !runPrompt?.trim();
   const [replaceExisting, setReplaceExisting] = useState(isSourceLocaleRun);
   const [sourceSets, setSourceSets] = useState<AppScreenshotSetDetail[]>([]);
   const [sourceLoading, setSourceLoading] = useState(false);
@@ -363,6 +376,7 @@ export function AutoImageGenerationModal({
     setGenerateIpad(false);
     setScope(defaultScope);
     setCustomInstructions("");
+    setRunPrompts({});
     setEditOwnScreenshots(false);
     setReplaceExisting(isSourceLocaleRun);
     setSourceSets([]);
@@ -434,7 +448,7 @@ export function AutoImageGenerationModal({
       return;
     }
 
-    if (isEditMode && !customInstructions.trim()) {
+    if (needsInstructions) {
       toast.error("Describe the edit you want first.");
       return;
     }
@@ -571,6 +585,7 @@ export function AutoImageGenerationModal({
           sourceLocale: taskSourceLocale,
           targetLocale: locale,
           customInstructions: customInstructions.trim() || undefined,
+          promptTemplate: runPrompt,
         });
 
         const bulkItem: BulkGeneratedScreenshot = {
@@ -668,6 +683,7 @@ export function AutoImageGenerationModal({
         sourceLocale: isEditMode ? item.locale : sourceLocale,
         targetLocale: item.locale,
         customInstructions: customInstructions.trim() || undefined,
+        promptTemplate: runPrompt,
       });
 
       const bulkItem: BulkGeneratedScreenshot = {
@@ -1150,6 +1166,15 @@ export function AutoImageGenerationModal({
                   className="resize-none text-sm"
                 />
               </div>
+
+              <RunPromptEditor
+                key={promptId}
+                promptId={promptId}
+                value={runPrompt}
+                onChange={(value) =>
+                  setRunPrompts((prev) => ({ ...prev, [promptId]: value }))
+                }
+              />
             </div>
           )}
 
@@ -1314,7 +1339,7 @@ export function AutoImageGenerationModal({
                     planLoading ||
                     workPlan.length === 0 ||
                     (!generateIphone && !generateIpad) ||
-                    (isEditMode && !customInstructions.trim())
+                    needsInstructions
                   }
                 >
                   <IconSparkles className="size-4" />

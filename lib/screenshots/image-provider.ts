@@ -31,7 +31,7 @@ export interface ImageProviderOption {
 
 export type ScreenshotGenerationPayload = Omit<
   GenerateScreenshotRequest,
-  "apiKey" | "model" | "promptTemplate"
+  "apiKey" | "model"
 >;
 
 const PREFERENCE_KEY = "image_generation_provider";
@@ -116,9 +116,12 @@ export async function generateScreenshotWithProvider(
 ): Promise<{ imageBase64: string; mimeType: string }> {
   const payload = {
     ...request,
-    promptTemplate: getPromptOverride(
-      screenshotPromptId(request.sourceLocale, request.targetLocale)
-    ),
+    // A prompt edited for this run wins over the one saved in Settings.
+    promptTemplate: request.promptTemplate?.trim()
+      ? request.promptTemplate
+      : getPromptOverride(
+          screenshotPromptId(request.sourceLocale, request.targetLocale)
+        ),
   };
 
   if (provider.id === "wiro") {

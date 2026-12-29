@@ -28,6 +28,7 @@ import {
   ImageProviderPicker,
   useImageProvider,
 } from "@/components/import/image-provider-picker";
+import { RunPromptEditor } from "@/components/import/run-prompt-editor";
 import { generateScreenshotWithProvider } from "@/lib/screenshots/image-provider";
 import {
   getUploadDimensionsLabelForDeviceCategory,
@@ -43,6 +44,7 @@ import {
   ScreenshotLightbox,
   type ScreenshotLightboxPreview,
 } from "@/components/screenshot-lightbox";
+import { screenshotPromptId } from "@/lib/prompts/definitions";
 import type {
   AppScreenshotSetDetail,
   ScreenshotDeviceCategory,
@@ -146,6 +148,8 @@ export function CreateScreenshotsAiModal({
     useImageProvider(open);
   const [phase, setPhase] = useState<Phase>("confirm");
   const [customInstructions, setCustomInstructions] = useState("");
+  const [runPrompt, setRunPrompt] = useState<string | undefined>();
+  const promptId = screenshotPromptId(sourceLocale, targetLocale);
   const [sourceSets, setSourceSets] = useState<AppScreenshotSetDetail[]>([]);
   const [sourceLoading, setSourceLoading] = useState(false);
   const [items, setItems] = useState<ImportProgressItem[]>([]);
@@ -222,6 +226,7 @@ export function CreateScreenshotsAiModal({
     }
     setPhase("confirm");
     setCustomInstructions("");
+    setRunPrompt(undefined);
     setSourceSets([]);
     setItems([]);
     setGenerated([]);
@@ -357,6 +362,7 @@ export function CreateScreenshotsAiModal({
           sourceWidth: task.sourceWidth,
           sourceHeight: task.sourceHeight,
           customInstructions: customInstructions.trim() || undefined,
+          promptTemplate: runPrompt,
         });
 
         const resizeLabel = getUploadDimensionsLabelForDisplayType(task.displayType);
@@ -470,6 +476,7 @@ export function CreateScreenshotsAiModal({
         sourceLocale,
         targetLocale,
         customInstructions: customInstructions.trim() || undefined,
+        promptTemplate: runPrompt,
       });
 
       setGenerated((prev) =>
@@ -748,6 +755,13 @@ export function CreateScreenshotsAiModal({
                 screenshot in this batch.
               </p>
             </div>
+
+            <RunPromptEditor
+              key={promptId}
+              promptId={promptId}
+              value={runPrompt}
+              onChange={setRunPrompt}
+            />
           </div>
         )}
 
