@@ -159,7 +159,7 @@ export interface GameCenterAchievementImportItem {
   }>;
 }
 
-export type GameCenterImportPreviewStatus = "create" | "skip";
+export type GameCenterImportPreviewStatus = "create" | "complete" | "skip";
 
 export interface GameCenterImportPreviewItem {
   referenceName: string;

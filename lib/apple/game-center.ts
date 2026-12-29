@@ -50,23 +50,19 @@ async function fetchAchievementLocalizations(
   credentials: AppleCredentials,
   achievementId: string
 ): Promise<GameCenterAchievementLocalization[]> {
-  try {
-    const response = await appleFetch<
-      JsonApiResponse<GameCenterAchievementLocalizationAttributes>
-    >(credentials, `/gameCenterAchievements/${achievementId}/localizations`, {
-      searchParams: { limit: 50 },
-    });
+  const response = await appleFetch<
+    JsonApiResponse<GameCenterAchievementLocalizationAttributes>
+  >(credentials, `/gameCenterAchievements/${achievementId}/localizations`, {
+    searchParams: { limit: 50 },
+  });
 
-    const items = Array.isArray(response.data)
-      ? response.data
-      : response.data
-        ? [response.data]
-        : [];
+  const items = Array.isArray(response.data)
+    ? response.data
+    : response.data
+      ? [response.data]
+      : [];
 
-    return items.map(mapAchievementLocalization);
-  } catch {
-    return [];
-  }
+  return items.map(mapAchievementLocalization);
 }
 
 async function fetchAllAchievements(
@@ -166,7 +162,7 @@ export async function fetchGameCenterAchievements(
       const localizations = await fetchAchievementLocalizations(
         credentials,
         resource.id
-      );
+      ).catch(() => []);
 
       return {
         id: resource.id,
@@ -260,21 +256,121 @@ async function createAchievementLocalization(
   });
 }
 
+/** Localizations sent to Apple at the same time for one achievement. */
+const LOCALIZATION_CONCURRENCY = 4;
+const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 5_000];
+
+async function retryWhenRateLimited<T>(run: () => Promise<T>): Promise<T> {
+  for (const delayMs of RATE_LIMIT_RETRY_DELAYS_MS) {
+    try {
+      return await run();
+    } catch (error) {
+      if (!(error instanceof AppleApiClientError) || error.status !== 429) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  return run();
+}
+
 export interface ImportAchievementResult {
   vendorIdentifier: string;
   referenceName: string;
   achievementId?: string;
-  status: "created" | "skipped";
+  /** "completed": it existed already and its missing localizations were added. */
+  status: "created" | "completed" | "skipped" | "failed";
+  addedLocales: string[];
   error?: string;
 }
 
+async function importAchievement(
+  credentials: AppleCredentials,
+  gameCenterDetailId: string,
+  item: GameCenterAchievementImportItem,
+  existingId: string | undefined
+): Promise<ImportAchievementResult> {
+  const result: ImportAchievementResult = {
+    vendorIdentifier: item.vendorIdentifier,
+    referenceName: item.referenceName,
+    achievementId: existingId,
+    status: "failed",
+    addedLocales: [],
+  };
+
+  try {
+    let missing = item.localizations;
+    if (existingId) {
+      const present = new Set(
+        (
+          await retryWhenRateLimited(() =>
+            fetchAchievementLocalizations(credentials, existingId)
+          )
+        ).map((loc) => loc.locale)
+      );
+      missing = missing.filter((loc) => !present.has(loc.locale));
+      if (missing.length === 0) {
+        return { ...result, status: "skipped" };
+      }
+    }
+
+    const achievementId =
+      existingId ??
+      (await retryWhenRateLimited(() =>
+        createAchievement(credentials, gameCenterDetailId, item)
+      ));
+    result.achievementId = achievementId;
+
+    // One rejected locale must not keep the others from being saved.
+    const errors: string[] = [];
+    const queue = [...missing];
+    await Promise.all(
+      Array.from({ length: LOCALIZATION_CONCURRENCY }, async () => {
+        for (let loc = queue.shift(); loc; loc = queue.shift()) {
+          const localization = loc;
+          try {
+            await retryWhenRateLimited(() =>
+              createAchievementLocalization(
+                credentials,
+                achievementId,
+                localization
+              )
+            );
+            result.addedLocales.push(localization.locale);
+          } catch (error) {
+            errors.push(
+              `${localization.locale}: ${error instanceof Error ? error.message : "Failed."}`
+            );
+          }
+        }
+      })
+    );
+
+    if (errors.length > 0) {
+      return { ...result, error: errors.join(" · ") };
+    }
+    return { ...result, status: existingId ? "completed" : "created" };
+  } catch (error) {
+    return {
+      ...result,
+      error:
+        error instanceof Error ? error.message : "Failed to import achievement.",
+    };
+  }
+}
+
+/**
+ * Creates the achievements that do not exist yet and adds missing localizations
+ * to those that do, so an interrupted import can simply be run again.
+ */
 export async function importGameCenterAchievements(
   credentials: AppleCredentials,
   appId: string,
-  items: GameCenterAchievementImportItem[],
-  existingVendorIds: Set<string>
+  items: GameCenterAchievementImportItem[]
 ): Promise<ImportAchievementResult[]> {
-  const gameCenterDetail = await fetchGameCenterDetailForApp(credentials, appId);
+  const gameCenterDetail = await retryWhenRateLimited(() =>
+    fetchGameCenterDetailForApp(credentials, appId)
+  );
 
   if (!gameCenterDetail) {
     throw new Error(
@@ -282,53 +378,27 @@ export async function importGameCenterAchievements(
     );
   }
 
+  const existing = await retryWhenRateLimited(() =>
+    fetchAllAchievements(credentials, gameCenterDetail.id)
+  );
+  const existingIds = new Map(
+    existing.map((resource) => [
+      getResourceAttributes(resource)?.vendorIdentifier,
+      resource.id,
+    ])
+  );
+
   const results: ImportAchievementResult[] = [];
-
   for (const item of items) {
-    if (existingVendorIds.has(item.vendorIdentifier)) {
-      results.push({
-        vendorIdentifier: item.vendorIdentifier,
-        referenceName: item.referenceName,
-        status: "skipped",
-        error: "Already exists (same vendorIdentifier).",
-      });
-      continue;
-    }
-
-    try {
-      const achievementId = await createAchievement(
+    results.push(
+      await importAchievement(
         credentials,
         gameCenterDetail.id,
-        item
-      );
-
-      for (const localization of item.localizations) {
-        await createAchievementLocalization(
-          credentials,
-          achievementId,
-          localization
-        );
-      }
-
-      existingVendorIds.add(item.vendorIdentifier);
-      results.push({
-        vendorIdentifier: item.vendorIdentifier,
-        referenceName: item.referenceName,
-        achievementId,
-        status: "created",
-      });
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Failed to create achievement.";
-      results.push({
-        vendorIdentifier: item.vendorIdentifier,
-        referenceName: item.referenceName,
-        status: "skipped",
-        error: message,
-      });
-    }
+        item,
+        existingIds.get(item.vendorIdentifier)
+      )
+    );
   }
-
   return results;
 }
 

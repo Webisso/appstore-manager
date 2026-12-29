@@ -1,8 +1,5 @@
 import { NextResponse } from "next/server";
-import {
-  fetchGameCenterAchievements,
-  importGameCenterAchievements,
-} from "@/lib/apple/game-center";
+import { importGameCenterAchievements } from "@/lib/apple/game-center";
 import { parseGameCenterImportJson } from "@/lib/apple/game-center-import";
 import type {
   AppleCredentials,
@@ -54,16 +51,10 @@ export async function POST(
       );
     }
 
-    const existing = await fetchGameCenterAchievements(credentials, appId);
-    const existingVendorIds = new Set(
-      existing.achievements.map((a) => a.vendorIdentifier)
-    );
-
     const results = await importGameCenterAchievements(
       credentials,
       appId,
-      items,
-      existingVendorIds
+      items
     );
 
     return NextResponse.json({ results });

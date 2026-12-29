@@ -83,7 +83,14 @@ describe("buildImportPreview", () => {
       points: 5,
       showBeforeEarned: true,
       repeatable: false,
-      localizations: [],
+      localizations: [
+        {
+          locale: "en-US",
+          name: "First Win",
+          beforeEarnedDescription: "Win once.",
+          afterEarnedDescription: "You won!",
+        },
+      ],
     },
   ];
 
@@ -99,5 +106,13 @@ describe("buildImportPreview", () => {
     );
     expect(preview[0].status).toBe("skip");
     expect(preview[0].reason).toMatch(/already exists/i);
+  });
+
+  it("completes achievements that exist without all their locales", () => {
+    const preview = buildImportPreview(parseGameCenterImportJson(validImport), [
+      { ...existing[0], localizations: [] },
+    ]);
+    expect(preview[0].status).toBe("complete");
+    expect(preview[0].reason).toMatch(/1 missing locale/i);
   });
 });

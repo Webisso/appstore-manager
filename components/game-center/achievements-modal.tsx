@@ -34,6 +34,7 @@ import {
   importGameCenterAchievementsFromApi,
 } from "@/lib/credentials";
 import type {
+  GameCenterAchievementImportItem,
   GameCenterAchievementSummary,
   GameCenterImportPreviewItem,
 } from "@/lib/apple/types";
@@ -51,12 +52,16 @@ interface GameCenterAchievementsModalProps {
 
 function PreviewTable({ items }: { items: GameCenterImportPreviewItem[] }) {
   const createCount = items.filter((i) => i.status === "create").length;
+  const completeCount = items.filter((i) => i.status === "complete").length;
   const skipCount = items.filter((i) => i.status === "skip").length;
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2 text-xs">
         <Badge variant="secondary">{createCount} to create</Badge>
+        {completeCount > 0 && (
+          <Badge variant="secondary">{completeCount} to complete</Badge>
+        )}
         {skipCount > 0 && (
           <Badge variant="outline">{skipCount} skipped (exists)</Badge>
         )}
@@ -99,14 +104,18 @@ function PreviewTable({ items }: { items: GameCenterImportPreviewItem[] }) {
                 </td>
                 <td className="px-3 py-2">
                   <Badge
-                    variant={item.status === "create" ? "default" : "secondary"}
+                    variant={item.status === "skip" ? "secondary" : "default"}
                     className={cn(
                       "text-[10px] font-normal",
                       item.status === "create" &&
                         "bg-green-600 hover:bg-green-600 dark:bg-green-700"
                     )}
                   >
-                    {item.status === "create" ? "Create" : "Skip"}
+                    {item.status === "create"
+                      ? "Create"
+                      : item.status === "complete"
+                        ? "Complete"
+                        : "Skip"}
                   </Badge>
                   {item.reason && (
                     <p className="mt-1 text-[10px] text-muted-foreground">
@@ -190,6 +199,11 @@ export function GameCenterAchievementsModal({
     GameCenterImportPreviewItem[] | null
   >(null);
   const [importProgress, setImportProgress] = useState<ImportProgressItem[]>([]);
+  const [importStartedAt, setImportStartedAt] = useState<number>();
+  const [importElapsedMs, setImportElapsedMs] = useState<number>();
+  const [failedItems, setFailedItems] = useState<
+    GameCenterAchievementImportItem[]
+  >([]);
 
   const sampleJson = useMemo(
     () => JSON.stringify(GAME_CENTER_IMPORT_SAMPLE, null, 2),
@@ -202,6 +216,9 @@ export function GameCenterAchievementsModal({
     setImportJson("");
     setPreviewItems(null);
     setImportProgress([]);
+    setImportStartedAt(undefined);
+    setImportElapsedMs(undefined);
+    setFailedItems([]);
   }, []);
 
   const loadAchievements = useCallback(async () => {
@@ -258,14 +275,8 @@ export function GameCenterAchievementsModal({
   }
 
   async function handleImport() {
-    if (!previewItems?.some((item) => item.status === "create")) {
+    if (!previewItems?.some((item) => item.status !== "skip")) {
       toast.error("Nothing to import — all achievements already exist.");
-      return;
-    }
-
-    const credentials = getStoredCredentials();
-    if (!credentials) {
-      toast.error("Credentials not found. Please reconnect.");
       return;
     }
 
@@ -279,58 +290,84 @@ export function GameCenterAchievementsModal({
       return;
     }
 
-    const toImport = parsed.achievements.filter(
-      (item) =>
-        previewItems.find((p) => p.vendorIdentifier === item.vendorIdentifier)
-          ?.status === "create"
+    const skipped = new Set(
+      previewItems
+        .filter((item) => item.status === "skip")
+        .map((item) => item.vendorIdentifier)
     );
+    await runImport(
+      parsed.achievements.filter((item) => !skipped.has(item.vendorIdentifier))
+    );
+  }
 
+  /** One request per achievement: a whole file takes far longer than a request may. */
+  async function runImport(items: GameCenterAchievementImportItem[]) {
+    const credentials = getStoredCredentials();
+    if (!credentials) {
+      toast.error("Credentials not found. Please reconnect.");
+      return;
+    }
+
+    const batchStart = Date.now();
     setPhase("importing");
+    setFailedItems([]);
+    setImportStartedAt(batchStart);
+    setImportElapsedMs(undefined);
     setImportProgress(
-      toImport.map((item) => ({
+      items.map((item) => ({
         locale: item.vendorIdentifier,
         label: item.referenceName,
         status: "pending" as const,
       }))
     );
 
-    try {
-      const { results } = await importGameCenterAchievementsFromApi(
-        credentials,
-        appId,
-        { version: 1, achievements: toImport }
-      );
+    const failed: GameCenterAchievementImportItem[] = [];
+    for (const item of items) {
+      const startedAt = Date.now();
+      const update = (patch: Partial<ImportProgressItem>) =>
+        setImportProgress((current) =>
+          current.map((row) =>
+            row.locale === item.vendorIdentifier ? { ...row, ...patch } : row
+          )
+        );
+      update({ status: "saving", startedAt });
 
-      setImportProgress(
-        results.map((result) => ({
-          locale: result.vendorIdentifier,
-          label: result.referenceName,
-          status:
-            result.status === "created"
-              ? ("done" as const)
-              : result.error
-                ? ("error" as const)
-                : ("skipped" as const),
-          error: result.error,
-        }))
-      );
-
-      const created = results.filter((r) => r.status === "created").length;
-      if (created > 0) {
-        toast.success(`${created} achievement(s) imported.`);
-      } else {
-        toast.error("No achievements were imported.");
+      let patch: Partial<ImportProgressItem>;
+      try {
+        const { results } = await importGameCenterAchievementsFromApi(
+          credentials,
+          appId,
+          { version: 1, achievements: [item] }
+        );
+        const result = results[0];
+        if (result.status === "failed") {
+          failed.push(item);
+          patch = { status: "error", error: result.error };
+        } else if (result.status === "skipped") {
+          patch = { status: "skipped", detail: "Already complete" };
+        } else {
+          patch = {
+            status: "done",
+            detail: `${result.addedLocales.length} locale(s) added`,
+          };
+        }
+      } catch (error) {
+        failed.push(item);
+        patch = {
+          status: "error",
+          error: error instanceof Error ? error.message : "Import failed.",
+        };
       }
+      update({ ...patch, elapsedMs: Date.now() - startedAt });
+    }
 
-      setPhase("done");
-      await loadAchievements();
-      setPreviewItems(null);
-      setImportJson("");
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Import failed.";
-      toast.error(message);
-      setPhase("view");
+    setImportElapsedMs(Date.now() - batchStart);
+    setFailedItems(failed);
+    setPhase("done");
+    if (failed.length > 0) {
+      toast.error(`${failed.length} achievement(s) could not be imported.`);
+    } else {
+      toast.success(`${items.length} achievement(s) imported.`);
     }
   }
 
@@ -491,6 +528,8 @@ export function GameCenterAchievementsModal({
                 doneLabel="Import complete"
                 savedLabel="imported"
                 savingStatusLabel="Creating…"
+                batchStartedAt={importStartedAt}
+                batchElapsedMs={importElapsedMs}
               />
             )}
           </div>
@@ -502,11 +541,21 @@ export function GameCenterAchievementsModal({
               type="button"
               className="gap-2"
               onClick={handleImport}
-              disabled={!hasGameCenter || !previewItems.some((i) => i.status === "create")}
+              disabled={!hasGameCenter || !previewItems.some((i) => i.status !== "skip")}
             >
               <IconUpload className="size-4" />
-              Import {previewItems.filter((i) => i.status === "create").length}{" "}
+              Import {previewItems.filter((i) => i.status !== "skip").length}{" "}
               achievement(s)
+            </Button>
+          )}
+          {phase === "done" && failedItems.length > 0 && (
+            <Button
+              type="button"
+              className="gap-2"
+              onClick={() => void runImport(failedItems)}
+            >
+              <IconUpload className="size-4" />
+              Retry {failedItems.length} failed
             </Button>
           )}
           <Button

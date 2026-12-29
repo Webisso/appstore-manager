@@ -203,12 +203,15 @@ export function buildImportPreview(
   importFile: GameCenterAchievementImportFile,
   existingAchievements: GameCenterAchievementSummary[]
 ): GameCenterImportPreviewItem[] {
-  const existingVendorIds = new Set(
-    existingAchievements.map((a) => a.vendorIdentifier)
+  const existingByVendorId = new Map(
+    existingAchievements.map((a) => [a.vendorIdentifier, a])
   );
 
   return importFile.achievements.map((item) => {
-    if (existingVendorIds.has(item.vendorIdentifier)) {
+    const existing = existingByVendorId.get(item.vendorIdentifier);
+    if (existing) {
+      const present = new Set(existing.localizations.map((loc) => loc.locale));
+      const missing = item.localizations.filter((loc) => !present.has(loc.locale));
       return {
         referenceName: item.referenceName,
         vendorIdentifier: item.vendorIdentifier,
@@ -216,8 +219,11 @@ export function buildImportPreview(
         showBeforeEarned: item.showBeforeEarned ?? true,
         repeatable: item.repeatable ?? false,
         localizations: item.localizations,
-        status: "skip",
-        reason: "Already exists in App Store Connect.",
+        status: missing.length > 0 ? "complete" : "skip",
+        reason:
+          missing.length > 0
+            ? `Already exists, ${missing.length} missing locale(s) will be added.`
+            : "Already exists in App Store Connect.",
       };
     }
 
