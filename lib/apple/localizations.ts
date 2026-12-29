@@ -8,13 +8,18 @@ import type {
   LocalizationSavePayload,
 } from "./types";
 
+const URL_ATTRIBUTES = new Set(["privacyPolicyUrl", "supportUrl", "marketingUrl"]);
+
+/** Undefined attributes are left untouched; Apple only accepts null, not "", to clear a URL. */
 function buildPatchBody<T extends string>(
   type: T,
   id: string,
   attributes: Record<string, string | undefined>
 ) {
   const cleaned = Object.fromEntries(
-    Object.entries(attributes).filter(([, v]) => v !== undefined)
+    Object.entries(attributes)
+      .filter(([, v]) => v !== undefined)
+      .map(([k, v]) => [k, URL_ATTRIBUTES.has(k) ? v?.trim() || null : v])
   );
 
   return {
@@ -198,7 +203,7 @@ export async function saveLocalization(
     await updateAppInfoLocalization(credentials, appInfoLocalizationId, {
       name: name ?? "",
       subtitle: subtitle ?? "",
-      privacyPolicyUrl: privacyPolicyUrl ?? "",
+      privacyPolicyUrl,
     });
   }
 
@@ -210,8 +215,8 @@ export async function saveLocalization(
   > = {
     description: description ?? "",
     keywords: keywords ?? "",
-    supportUrl: supportUrl ?? "",
-    marketingUrl: marketingUrl ?? "",
+    supportUrl,
+    marketingUrl,
   };
 
   if (includeWhatsNew) {

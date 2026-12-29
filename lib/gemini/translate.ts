@@ -1,5 +1,6 @@
 import {
   METADATA_FIELD_LIMITS,
+  fitKeywords,
   type MetadataTranslatableField,
 } from "@/lib/apple/metadata-limits";
 import { fetchWithTimeout } from "@/lib/async-timeout";
@@ -187,6 +188,11 @@ export async function correctMetadataLimits(
     input.translationBase,
     input.overLimitFields
   );
+
+  // Models miscount characters, so guarantee the keyword limit in code.
+  if (input.overLimitFields.includes("keywords")) {
+    translation.keywords = fitKeywords(translation.keywords);
+  }
 
   return {
     translation,

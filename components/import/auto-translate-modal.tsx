@@ -345,7 +345,7 @@ export function AutoTranslateModal({
                       includeWhatsNew: canEditWhatsNew,
                     }
                   );
-                  savedLocalization = saved.localization;
+                  savedLocalization = { ...merged, ...saved.localization };
                 } catch {
                   // Keep local translation for manual editing.
                 }
@@ -396,7 +396,7 @@ export function AutoTranslateModal({
               }
             );
 
-            updates.push(saved.localization);
+            updates.push({ ...loc, ...saved.localization });
             successCount++;
 
             const elapsedMs = Date.now() - localeStartedAt;
