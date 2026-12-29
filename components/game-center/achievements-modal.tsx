@@ -1,11 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconCopy,
   IconDeviceGamepad2,
   IconDownload,
   IconEye,
+  IconFileImport,
+  IconPhoto,
   IconUpload,
 } from "@tabler/icons-react";
 import { toast } from "sonner";
@@ -24,6 +26,7 @@ import { ImportProgressPanel } from "@/components/import/import-progress-panel";
 import type { ImportProgressItem } from "@/components/import/import-progress-panel";
 import {
   buildImportPreview,
+  findAchievementIcon,
   GAME_CENTER_IMPORT_SAMPLE,
   parseGameCenterImportText,
 } from "@/lib/apple/game-center-import";
@@ -32,8 +35,12 @@ import {
   fetchGameCenterAchievementsFromApi,
   getStoredCredentials,
   importGameCenterAchievementsFromApi,
+  uploadAchievementImagesFromApi,
 } from "@/lib/credentials";
+import { fileToBase64 } from "@/lib/screenshots/backup";
 import type {
+  AppleCredentials,
+  GameCenterAchievementImportFile,
   GameCenterAchievementImportItem,
   GameCenterAchievementSummary,
   GameCenterImportPreviewItem,
@@ -50,7 +57,39 @@ interface GameCenterAchievementsModalProps {
   gameCenterEnabled?: boolean;
 }
 
-function PreviewTable({ items }: { items: GameCenterImportPreviewItem[] }) {
+/** Uploads an icon to every language that lacks one, over as many requests as it takes. */
+async function uploadIcon(
+  credentials: AppleCredentials,
+  appId: string,
+  achievementId: string,
+  icon: File
+): Promise<number> {
+  const imageBase64 = await fileToBase64(icon);
+  let uploaded = 0;
+  for (;;) {
+    const result = await uploadAchievementImagesFromApi(credentials, appId, {
+      achievementId,
+      fileName: icon.name,
+      imageBase64,
+    });
+    uploaded += result.uploaded.length;
+    if (result.errors.length > 0) {
+      throw new Error(`Image: ${result.errors.join(" · ")}`);
+    }
+    if (result.remaining === 0) return uploaded;
+    if (result.uploaded.length === 0) {
+      throw new Error("Image: upload made no progress.");
+    }
+  }
+}
+
+function PreviewTable({
+  items,
+  icons,
+}: {
+  items: GameCenterImportPreviewItem[];
+  icons: File[];
+}) {
   const createCount = items.filter((i) => i.status === "create").length;
   const completeCount = items.filter((i) => i.status === "complete").length;
   const skipCount = items.filter((i) => i.status === "skip").length;
@@ -83,7 +122,15 @@ function PreviewTable({ items }: { items: GameCenterImportPreviewItem[] }) {
                 className="border-b border-border/40 last:border-0"
               >
                 <td className="px-3 py-2">
-                  <div className="font-medium">{item.referenceName}</div>
+                  <div className="flex items-center gap-1 font-medium">
+                    {item.referenceName}
+                    {findAchievementIcon(item.vendorIdentifier, icons) && (
+                      <IconPhoto
+                        className="size-3.5 text-green-600"
+                        aria-label="Icon selected"
+                      />
+                    )}
+                  </div>
                   <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
                     {item.vendorIdentifier}
                   </div>
@@ -195,9 +242,20 @@ export function GameCenterAchievementsModal({
   );
   const [hasGameCenter, setHasGameCenter] = useState(gameCenterEnabled ?? false);
   const [importJson, setImportJson] = useState("");
-  const [previewItems, setPreviewItems] = useState<
-    GameCenterImportPreviewItem[] | null
-  >(null);
+  const [previewFile, setPreviewFile] =
+    useState<GameCenterAchievementImportFile | null>(null);
+  const [icons, setIcons] = useState<File[]>([]);
+  const jsonInputRef = useRef<HTMLInputElement>(null);
+  const iconInputRef = useRef<HTMLInputElement>(null);
+  const previewItems = useMemo(
+    () => previewFile && buildImportPreview(previewFile, achievements, icons),
+    [previewFile, achievements, icons]
+  );
+  const missingIconCount = previewFile
+    ? previewFile.achievements.filter(
+        (item) => !findAchievementIcon(item.vendorIdentifier, icons)
+      ).length
+    : 0;
   const [importProgress, setImportProgress] = useState<ImportProgressItem[]>([]);
   const [importStartedAt, setImportStartedAt] = useState<number>();
   const [importElapsedMs, setImportElapsedMs] = useState<number>();
@@ -214,7 +272,8 @@ export function GameCenterAchievementsModal({
     setPhase("loading");
     setAchievements([]);
     setImportJson("");
-    setPreviewItems(null);
+    setPreviewFile(null);
+    setIcons([]);
     setImportProgress([]);
     setImportStartedAt(undefined);
     setImportElapsedMs(undefined);
@@ -260,33 +319,31 @@ export function GameCenterAchievementsModal({
     onOpenChange(next);
   }
 
-  function handlePreview() {
+  async function handleJsonFile(file: File | undefined) {
+    if (!file) return;
+    const text = await file.text();
+    setImportJson(text);
+    handlePreview(text);
+  }
+
+  function handlePreview(text: string) {
     try {
-      const parsed = parseGameCenterImportText(importJson);
-      const preview = buildImportPreview(parsed, achievements);
-      setPreviewItems(preview);
+      setPreviewFile(parseGameCenterImportText(text));
       toast.success("Preview ready.");
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Failed to parse JSON.";
       toast.error(message);
-      setPreviewItems(null);
+      setPreviewFile(null);
     }
   }
 
   async function handleImport() {
-    if (!previewItems?.some((item) => item.status !== "skip")) {
+    if (
+      !previewFile ||
+      !previewItems?.some((item) => item.status !== "skip")
+    ) {
       toast.error("Nothing to import — all achievements already exist.");
-      return;
-    }
-
-    let parsed;
-    try {
-      parsed = parseGameCenterImportText(importJson);
-    } catch (error) {
-      const message =
-        error instanceof Error ? error.message : "Invalid import JSON.";
-      toast.error(message);
       return;
     }
 
@@ -296,7 +353,7 @@ export function GameCenterAchievementsModal({
         .map((item) => item.vendorIdentifier)
     );
     await runImport(
-      parsed.achievements.filter((item) => !skipped.has(item.vendorIdentifier))
+      previewFile.achievements.filter((item) => !skipped.has(item.vendorIdentifier))
     );
   }
 
@@ -343,13 +400,27 @@ export function GameCenterAchievementsModal({
         if (result.status === "failed") {
           failed.push(item);
           patch = { status: "error", error: result.error };
-        } else if (result.status === "skipped") {
-          patch = { status: "skipped", detail: "Already complete" };
         } else {
-          patch = {
-            status: "done",
-            detail: `${result.addedLocales.length} locale(s) added`,
-          };
+          const icon = findAchievementIcon(item.vendorIdentifier, icons);
+          let imageCount = 0;
+          if (icon && result.achievementId) {
+            update({ detail: "Uploading images…" });
+            imageCount = await uploadIcon(
+              credentials,
+              appId,
+              result.achievementId,
+              icon
+            );
+          }
+          const added = [
+            result.addedLocales.length > 0 &&
+              `${result.addedLocales.length} locale(s)`,
+            imageCount > 0 && `${imageCount} image(s)`,
+          ].filter(Boolean);
+          patch =
+            added.length > 0
+              ? { status: "done", detail: `${added.join(", ")} added` }
+              : { status: "skipped", detail: "Already complete" };
         }
       } catch (error) {
         failed.push(item);
@@ -470,14 +541,67 @@ export function GameCenterAchievementsModal({
                     </div>
                   </div>
 
+                  <input
+                    ref={jsonInputRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={(event) => {
+                      void handleJsonFile(event.target.files?.[0]);
+                      event.target.value = "";
+                    }}
+                  />
+                  <input
+                    ref={iconInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    multiple
+                    className="hidden"
+                    onChange={(event) => {
+                      setIcons(Array.from(event.target.files ?? []));
+                      event.target.value = "";
+                    }}
+                  />
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5"
+                      onClick={() => jsonInputRef.current?.click()}
+                    >
+                      <IconFileImport className="size-4" />
+                      Load JSON file
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="gap-1.5"
+                      onClick={() => iconInputRef.current?.click()}
+                    >
+                      <IconPhoto className="size-4" />
+                      {icons.length > 0
+                        ? `${icons.length} icon(s) selected`
+                        : "Select icons"}
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Name each icon after its vendorIdentifier (or its last
+                    part). It is added to every language that has no image yet.
+                    {icons.length > 0 &&
+                      missingIconCount > 0 &&
+                      ` ${missingIconCount} achievement(s) have no matching icon.`}
+                  </p>
+
                   <Textarea
                     value={importJson}
                     onChange={(event) => {
                       setImportJson(event.target.value);
-                      setPreviewItems(null);
+                      setPreviewFile(null);
                     }}
                     placeholder={sampleJson}
-                    className="min-h-40 font-mono text-xs"
+                    className="max-h-72 min-h-40 break-all font-mono text-xs"
                   />
 
                   <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
@@ -508,14 +632,16 @@ export function GameCenterAchievementsModal({
                     type="button"
                     variant="outline"
                     className="gap-2"
-                    onClick={handlePreview}
+                    onClick={() => handlePreview(importJson)}
                     disabled={!importJson.trim()}
                   >
                     <IconEye className="size-4" />
                     Preview import
                   </Button>
 
-                  {previewItems && <PreviewTable items={previewItems} />}
+                  {previewItems && (
+                    <PreviewTable items={previewItems} icons={icons} />
+                  )}
                 </div>
               </>
             )}

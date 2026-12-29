@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildImportPreview,
+  findAchievementIcon,
   parseGameCenterImportJson,
   parseGameCenterImportText,
 } from "./game-center-import";
@@ -114,5 +115,31 @@ describe("buildImportPreview", () => {
     ]);
     expect(preview[0].status).toBe("complete");
     expect(preview[0].reason).toMatch(/1 missing locale/i);
+  });
+
+  it("completes finished achievements that only lack an image", () => {
+    const parsed = parseGameCenterImportJson(validImport);
+    const icons = [{ name: "com.example.first_win.png" }];
+    const preview = buildImportPreview(parsed, existing, icons);
+    expect(preview[0].status).toBe("complete");
+    expect(preview[0].reason).toMatch(/1 missing image/i);
+
+    const withImage = [
+      {
+        ...existing[0],
+        localizations: [{ ...existing[0].localizations[0], hasImage: true }],
+      },
+    ];
+    expect(buildImportPreview(parsed, withImage, icons)[0].status).toBe("skip");
+  });
+});
+
+describe("findAchievementIcon", () => {
+  it("matches the full identifier first, then its last part", () => {
+    const short = { name: "first_win.png" };
+    const full = { name: "com.example.first_win.PNG" };
+    expect(findAchievementIcon("com.example.first_win", [short, full])).toBe(full);
+    expect(findAchievementIcon("com.example.first_win", [short])).toBe(short);
+    expect(findAchievementIcon("com.example.win", [short, full])).toBeUndefined();
   });
 });

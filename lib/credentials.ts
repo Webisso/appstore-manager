@@ -259,6 +259,19 @@ export async function importGameCenterAchievementsFromApi(
   });
 }
 
+export async function uploadAchievementImagesFromApi(
+  credentials: AppleCredentials,
+  appId: string,
+  payload: { achievementId: string; fileName: string; imageBase64: string }
+): Promise<import("@/lib/apple/game-center-images").AchievementImagesResult> {
+  const { SCREENSHOT_UPLOAD_TIMEOUT_MS } = await import("@/lib/gemini/timeouts");
+  return apiPost(
+    `/api/apple/apps/${appId}/game-center/images`,
+    { ...credentials, ...payload },
+    SCREENSHOT_UPLOAD_TIMEOUT_MS
+  );
+}
+
 function playRequestBody(
   extra?: Record<string, unknown>
 ): Record<string, unknown> {

@@ -240,7 +240,7 @@ export interface LoadedBackupScreenshot extends BackupScreenshot {
   mimeType: string;
 }
 
-function fileToBase64(file: File): Promise<string> {
+export function fileToBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));

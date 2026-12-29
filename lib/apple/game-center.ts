@@ -33,27 +33,43 @@ interface GameCenterAchievementLocalizationAttributes {
   afterEarnedDescription?: string;
 }
 
+const BROKEN_IMAGE_STATES = new Set(["AWAITING_UPLOAD", "FAILED"]);
+
 function mapAchievementLocalization(
-  resource: JsonApiResource<GameCenterAchievementLocalizationAttributes>
+  resource: JsonApiResource<GameCenterAchievementLocalizationAttributes>,
+  included: JsonApiResource[]
 ): GameCenterAchievementLocalization {
   const attrs = getResourceAttributes(resource) ?? {};
+  const imageRef = resource.relationships?.gameCenterAchievementImage?.data;
+  const imageId = Array.isArray(imageRef) ? imageRef[0]?.id : imageRef?.id;
+  const image = included.find(
+    (entry) =>
+      entry.type === "gameCenterAchievementImages" && entry.id === imageId
+  );
+  const delivery = image?.attributes?.assetDeliveryState as
+    | { state?: string }
+    | null
+    | undefined;
   return {
     id: resource.id,
     locale: attrs.locale ?? "unknown",
     name: attrs.name ?? "",
     beforeEarnedDescription: attrs.beforeEarnedDescription ?? "",
     afterEarnedDescription: attrs.afterEarnedDescription ?? "",
+    imageId,
+    hasImage:
+      Boolean(imageId) && !BROKEN_IMAGE_STATES.has(delivery?.state ?? ""),
   };
 }
 
-async function fetchAchievementLocalizations(
+export async function fetchAchievementLocalizations(
   credentials: AppleCredentials,
   achievementId: string
 ): Promise<GameCenterAchievementLocalization[]> {
   const response = await appleFetch<
     JsonApiResponse<GameCenterAchievementLocalizationAttributes>
   >(credentials, `/gameCenterAchievements/${achievementId}/localizations`, {
-    searchParams: { limit: 50 },
+    searchParams: { limit: 50, include: "gameCenterAchievementImage" },
   });
 
   const items = Array.isArray(response.data)
@@ -62,7 +78,9 @@ async function fetchAchievementLocalizations(
       ? [response.data]
       : [];
 
-  return items.map(mapAchievementLocalization);
+  return items.map((item) =>
+    mapAchievementLocalization(item, response.included ?? [])
+  );
 }
 
 async function fetchAllAchievements(
@@ -260,7 +278,7 @@ async function createAchievementLocalization(
 const LOCALIZATION_CONCURRENCY = 4;
 const RATE_LIMIT_RETRY_DELAYS_MS = [2_000, 5_000];
 
-async function retryWhenRateLimited<T>(run: () => Promise<T>): Promise<T> {
+export async function retryWhenRateLimited<T>(run: () => Promise<T>): Promise<T> {
   for (const delayMs of RATE_LIMIT_RETRY_DELAYS_MS) {
     try {
       return await run();

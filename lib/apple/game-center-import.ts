@@ -199,9 +199,26 @@ export function parseGameCenterImportText(text: string): GameCenterAchievementIm
   return parseGameCenterImportJson(parsed);
 }
 
+/**
+ * Picks the icon named after an achievement: its full vendor identifier, or the
+ * last part of it ("first_delivery" for "com.example.ach.first_delivery").
+ */
+export function findAchievementIcon<T extends { name: string }>(
+  vendorIdentifier: string,
+  files: T[]
+): T | undefined {
+  const stem = (file: T) => file.name.replace(/\.[^.]+$/, "").toLowerCase();
+  const id = vendorIdentifier.toLowerCase();
+  return (
+    files.find((file) => stem(file) === id) ??
+    files.find((file) => stem(file) === id.split(".").pop())
+  );
+}
+
 export function buildImportPreview(
   importFile: GameCenterAchievementImportFile,
-  existingAchievements: GameCenterAchievementSummary[]
+  existingAchievements: GameCenterAchievementSummary[],
+  icons: Array<{ name: string }> = []
 ): GameCenterImportPreviewItem[] {
   const existingByVendorId = new Map(
     existingAchievements.map((a) => [a.vendorIdentifier, a])
@@ -212,6 +229,14 @@ export function buildImportPreview(
     if (existing) {
       const present = new Set(existing.localizations.map((loc) => loc.locale));
       const missing = item.localizations.filter((loc) => !present.has(loc.locale));
+      const missingImages = findAchievementIcon(item.vendorIdentifier, icons)
+        ? existing.localizations.filter((loc) => !loc.hasImage).length +
+          missing.length
+        : 0;
+      const work = [
+        missing.length > 0 && `${missing.length} missing locale(s)`,
+        missingImages > 0 && `${missingImages} missing image(s)`,
+      ].filter(Boolean);
       return {
         referenceName: item.referenceName,
         vendorIdentifier: item.vendorIdentifier,
@@ -219,10 +244,10 @@ export function buildImportPreview(
         showBeforeEarned: item.showBeforeEarned ?? true,
         repeatable: item.repeatable ?? false,
         localizations: item.localizations,
-        status: missing.length > 0 ? "complete" : "skip",
+        status: work.length > 0 ? "complete" : "skip",
         reason:
-          missing.length > 0
-            ? `Already exists, ${missing.length} missing locale(s) will be added.`
+          work.length > 0
+            ? `Already exists, ${work.join(" and ")} will be added.`
             : "Already exists in App Store Connect.",
       };
     }

@@ -11,7 +11,7 @@ import type {
   JsonApiResponse,
 } from "./types";
 
-interface UploadOperation {
+export interface UploadOperation {
   method?: string;
   url: string;
   length: number;
@@ -114,7 +114,7 @@ export async function findOrCreateScreenshotSet(
   return created.id;
 }
 
-async function uploadChunks(
+export async function uploadChunks(
   buffer: Buffer,
   operations: UploadOperation[],
   fallbackMimeType: string
@@ -141,7 +141,7 @@ async function uploadChunks(
 
     if (!response.ok) {
       throw new Error(
-        `Screenshot upload chunk failed (${response.status} ${response.statusText}).`
+        `Image upload chunk failed (${response.status} ${response.statusText}).`
       );
     }
   }

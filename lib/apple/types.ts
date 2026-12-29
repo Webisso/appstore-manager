@@ -121,6 +121,10 @@ export interface GameCenterAchievementLocalization {
   name: string;
   beforeEarnedDescription: string;
   afterEarnedDescription: string;
+  /** Set for every image Apple knows about, including unfinished uploads. */
+  imageId?: string;
+  /** False when there is no image or its upload never finished. */
+  hasImage?: boolean;
 }
 
 export interface GameCenterAchievementSummary {
