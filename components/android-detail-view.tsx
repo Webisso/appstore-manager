@@ -10,6 +10,7 @@ import {
   IconDeviceFloppy,
   IconLoader2,
   IconRotate,
+  IconTrophy,
   IconWorld,
 } from "@tabler/icons-react";
 import { toast } from "sonner";
@@ -28,6 +29,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FastEditModal } from "@/components/fast-edit/fast-edit-modal";
+import { AchievementsTransferModal } from "@/components/import/achievements-transfer-modal";
 import { AppStoreTransferModal } from "@/components/import/app-store-transfer-modal";
 import { cn } from "@/lib/utils";
 import { PLAY_LISTING_LIMITS } from "@/lib/google-play/listing-limits";
@@ -309,6 +311,7 @@ export function AndroidDetailView({
   const [selectedLanguage, setSelectedLanguage] = useState("");
   const [dirtyLocales, setDirtyLocales] = useState<Set<string>>(new Set());
   const [transferOpen, setTransferOpen] = useState(false);
+  const [achievementsOpen, setAchievementsOpen] = useState(false);
   const [fastEditOpen, setFastEditOpen] = useState(false);
 
   const loadDetail = useCallback(async () => {
@@ -482,6 +485,15 @@ export function AndroidDetailView({
               <IconBrandApple className="size-4" />
               Import from App Store
             </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setAchievementsOpen(true)}
+            >
+              <IconTrophy className="size-4" />
+              Import achievements
+            </Button>
             <Badge variant="outline">Default: {detail.defaultLanguage}</Badge>
             <Badge variant="secondary">
               {detail.listings.length} listing
@@ -543,6 +555,13 @@ export function AndroidDetailView({
         open={fastEditOpen}
         onOpenChange={setFastEditOpen}
         store={createPlayFastEditStore(detail)}
+      />
+
+      <AchievementsTransferModal
+        open={achievementsOpen}
+        onOpenChange={setAchievementsOpen}
+        packageName={packageName}
+        appName={appName}
       />
 
       <AppStoreTransferModal

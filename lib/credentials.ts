@@ -442,3 +442,25 @@ export async function downloadStoreImageFromApi(
   }
   return response.blob();
 }
+
+export async function fetchPlayAchievementsFromApi(
+  applicationId: string
+): Promise<{
+  achievements: import("@/lib/google-play/achievement-transfer").PlayAchievementSummary[];
+}> {
+  return apiPost(
+    `/api/google-play/games/${encodeURIComponent(applicationId)}/achievements`,
+    playRequestBody()
+  );
+}
+
+/** Creates one draft achievement; resolves to the ID Google Play gave it. */
+export async function createPlayAchievementFromApi(
+  applicationId: string,
+  draft: import("@/lib/google-play/achievement-transfer").PlayAchievementDraft
+): Promise<{ id: string }> {
+  return apiPost(
+    `/api/google-play/games/${encodeURIComponent(applicationId)}/achievements/create`,
+    playRequestBody({ draft })
+  );
+}

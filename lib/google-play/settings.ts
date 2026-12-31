@@ -46,3 +46,34 @@ export async function verifyGooglePlayConnection(
 
   return data as { verified: true; appCount: number };
 }
+
+const GAMES_PROJECT_KEY = "play_games_project_ids";
+
+/** Play Games Services project ID last used for a package. */
+export function getPlayGamesProjectId(packageName: string): string {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(GAMES_PROJECT_KEY) ?? "{}"
+    ) as Record<string, string>;
+    return saved[packageName] ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function savePlayGamesProjectId(
+  packageName: string,
+  projectId: string
+): void {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(GAMES_PROJECT_KEY) ?? "{}"
+    ) as Record<string, string>;
+    localStorage.setItem(
+      GAMES_PROJECT_KEY,
+      JSON.stringify({ ...saved, [packageName]: projectId })
+    );
+  } catch {
+    // Only the prefilled field is lost.
+  }
+}
